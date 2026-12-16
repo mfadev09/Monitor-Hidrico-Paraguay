@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import {ParaguayDistrict} from '../data/paraguayDistricts';
+import {apiUrl} from '../utils/apiBase';
 
 export interface DmhStationReading {
   id: string;
@@ -126,7 +127,7 @@ export const HydrologyLivePanel: React.FC<HydrologyLivePanelProps> = ({
     setDmhLoading(true);
     setDmhError(null);
     try {
-      const resp = await fetch('/api/hydrology/dmh');
+      const resp = await fetch(apiUrl('/api/hydrology/dmh'));
       const json = (await resp.json()) as DmhResponse & {error?: string};
       if (!resp.ok || json.error) {
         throw new Error(json.error ?? `HTTP ${resp.status}`);
@@ -148,7 +149,9 @@ export const HydrologyLivePanel: React.FC<HydrologyLivePanelProps> = ({
     setGlofasError(null);
     try {
       const resp = await fetch(
-        `/api/hydrology/glofas?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`
+        apiUrl(
+          `/api/hydrology/glofas?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`
+        )
       );
       const json = (await resp.json()) as GlofasResponse & {error?: string};
       if (!resp.ok || json.error) {

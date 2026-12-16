@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import L from 'leaflet';
+import {apiUrl} from '../utils/apiBase';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -532,7 +533,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
         lat !== null && lon !== null ? 'manual' : 'missing';
 
       if (lat === null && parsed.isShortMapsUrl && parsed.detectedUrl) {
-        const resp = await fetch('/api/geo/resolve-maps-urls', {
+        const resp = await fetch(apiUrl('/api/geo/resolve-maps-urls'), {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({urls: [parsed.detectedUrl]}),

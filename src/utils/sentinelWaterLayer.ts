@@ -1,4 +1,5 @@
 import L from 'leaflet';
+import {apiUrl} from './apiBase';
 
 export interface S2SceneItem {
   id: string;
@@ -144,21 +145,21 @@ function fetchTilePixels(
 function fetchSclTilePixels(z: number, x: number, y: number, itemId: string) {
   return fetchTilePixels(
     `scl:${itemId}:${z}/${x}/${y}`,
-    `/api/geo/s2-scl/${z}/${x}/${y}.png?item=${encodeURIComponent(itemId)}`
+    apiUrl(`/api/geo/s2-scl/${z}/${x}/${y}.png?item=${encodeURIComponent(itemId)}`)
   );
 }
 
 function fetchMndwiTilePixels(z: number, x: number, y: number, itemId: string) {
   return fetchTilePixels(
     `mndwi:${itemId}:${z}/${x}/${y}`,
-    `/api/geo/s2-mndwi/${z}/${x}/${y}.png?item=${encodeURIComponent(itemId)}`
+    apiUrl(`/api/geo/s2-mndwi/${z}/${x}/${y}.png?item=${encodeURIComponent(itemId)}`)
   );
 }
 
 function fetchS1VvTilePixels(z: number, x: number, y: number, itemId: string) {
   return fetchTilePixels(
     `s1vv:${itemId}:${z}/${x}/${y}`,
-    `/api/geo/s1-vv/${z}/${x}/${y}.png?item=${encodeURIComponent(itemId)}`
+    apiUrl(`/api/geo/s1-vv/${z}/${x}/${y}.png?item=${encodeURIComponent(itemId)}`)
   );
 }
 

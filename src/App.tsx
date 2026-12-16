@@ -402,14 +402,14 @@ export default function App() {
             title="Agencia Espacial del Paraguay · GEO Lab — Monitor Hídrico Paraguay"
           >
             <img
-              src="/assets/aistudio/Agencia_Espacial_d6f1945a.png"
+              src={`${import.meta.env.BASE_URL}assets/aistudio/Agencia_Espacial_d6f1945a.png`}
               alt="Agencia Espacial del Paraguay"
               className="h-8 sm:h-10 max-w-[165px] sm:max-w-none w-auto object-contain shrink-0"
             />
             <span className="h-7 w-px bg-slate-200 shrink-0" aria-hidden="true" />
             <span className="inline-flex items-center bg-slate-900 px-2 py-1 rounded-md shrink-0">
               <img
-                src="/assets/aistudio/GEO_Lab_fondo_blanco_49b48acd.png"
+                src={`${import.meta.env.BASE_URL}assets/aistudio/GEO_Lab_fondo_blanco_49b48acd.png`}
                 alt="GEO Lab"
                 className="h-6 sm:h-7 w-auto object-contain shrink-0"
               />
@@ -1783,13 +1783,13 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-3">
                 <span className="inline-flex items-center bg-white px-2.5 py-1 rounded-md">
                   <img
-                    src="/assets/aistudio/Agencia_Espacial_d6f1945a.png"
+                    src={`${import.meta.env.BASE_URL}assets/aistudio/Agencia_Espacial_d6f1945a.png`}
                     alt="Agencia Espacial del Paraguay"
                     className="h-8 w-auto object-contain"
                   />
                 </span>
                 <img
-                  src="/assets/aistudio/GEO_Lab_fondo_blanco_49b48acd.png"
+                  src={`${import.meta.env.BASE_URL}assets/aistudio/GEO_Lab_fondo_blanco_49b48acd.png`}
                   alt="GEO Lab"
                   className="h-8 w-auto object-contain"
                 />

@@ -14,6 +14,7 @@ import {
   Waves,
 } from 'lucide-react';
 import {ParaguayDistrict} from '../data/paraguayDistricts';
+import {apiUrl} from '../utils/apiBase';
 import {
   ASUNCION_LANDMARKS,
   getDistrictBoundaryPolygon,
@@ -270,9 +271,11 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
     let feature: Feature<Polygon | MultiPolygon> | null = null;
     try {
       const geoResp = await fetch(
-        `/api/geo/district?name=${encodeURIComponent(district.name)}&alt=${encodeURIComponent(
-          district.gaulAdm2
-        )}&lat=${district.lat}&lon=${district.lon}`
+        apiUrl(
+          `/api/geo/district?name=${encodeURIComponent(district.name)}&alt=${encodeURIComponent(
+            district.gaulAdm2
+          )}&lat=${district.lat}&lon=${district.lon}`
+        )
       );
       if (geoResp.ok) {
         const geoJson = (await geoResp.json()) as RealDistrictGeoResponse;
@@ -332,11 +335,13 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
 
     try {
       const wwResp = await fetch(
-        `/api/geo/waterways?south=${qSouth.toFixed(4)}&west=${qWest.toFixed(
-          4
-        )}&north=${qNorth.toFixed(4)}&east=${qEast.toFixed(4)}&centerLat=${district.lat.toFixed(
-          5
-        )}&centerLon=${district.lon.toFixed(5)}`
+        apiUrl(
+          `/api/geo/waterways?south=${qSouth.toFixed(4)}&west=${qWest.toFixed(
+            4
+          )}&north=${qNorth.toFixed(4)}&east=${qEast.toFixed(4)}&centerLat=${district.lat.toFixed(
+            5
+          )}&centerLon=${district.lon.toFixed(5)}`
+        )
       );
       const wwJson = (await wwResp.json()) as WaterwaysResponse & {error?: string};
       if (!wwResp.ok || wwJson.error) {
@@ -361,11 +366,13 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
     setRainError(null);
     try {
       const resp = await fetch(
-        `/api/hydrology/dmh-rainfall?lat=${encodeURIComponent(
-          district.lat
-        )}&lon=${encodeURIComponent(district.lon)}&department=${encodeURIComponent(
-          district.department
-        )}`
+        apiUrl(
+          `/api/hydrology/dmh-rainfall?lat=${encodeURIComponent(
+            district.lat
+          )}&lon=${encodeURIComponent(district.lon)}&department=${encodeURIComponent(
+            district.department
+          )}`
+        )
       );
       const json = (await resp.json()) as DmhRainfallResponse & {error?: string};
       if (!resp.ok || json.error) {

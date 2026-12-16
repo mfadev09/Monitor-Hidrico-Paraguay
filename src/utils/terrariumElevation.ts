@@ -1,5 +1,6 @@
 // Client-side AWS Terrarium SRTM PNG elevation decoder & cache
 // Formula: elevation (meters) = (R * 256 + G + B / 256) - 32768
+import {apiUrl} from './apiBase';
 
 const TILE_SIZE = 256;
 const MAX_CACHE_TILES = 140;
@@ -45,7 +46,7 @@ export async function fetchTerrariumTilePixels(
 
   const task = (async () => {
     try {
-      const resp = await fetch(`/api/geo/terrarium/${z}/${x}/${y}.png`);
+      const resp = await fetch(apiUrl(`/api/geo/terrarium/${z}/${x}/${y}.png`));
       if (!resp.ok) return null;
       const blob = await resp.blob();
       const bitmap = await createImageBitmap(blob);

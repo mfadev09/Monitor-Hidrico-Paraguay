@@ -1,4 +1,5 @@
 import type {ParaguayDistrict} from '../data/paraguayDistricts';
+import {apiUrl} from './apiBase';
 
 export interface IneDistrictCensusStats {
   source: string;
@@ -28,7 +29,7 @@ export async function fetchIneDistrictStats(
     alt: district.gaulAdm2,
     department: district.department,
   });
-  const resp = await fetch(`/api/ine/district-stats?${params.toString()}`);
+  const resp = await fetch(apiUrl(`/api/ine/district-stats?${params.toString()}`));
   if (!resp.ok) {
     throw new Error(`INE API respondió HTTP ${resp.status}`);
   }

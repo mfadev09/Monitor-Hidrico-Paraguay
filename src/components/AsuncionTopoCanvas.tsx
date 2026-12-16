@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import L from 'leaflet';
+import {apiUrl} from '../utils/apiBase';
 import buffer from '@turf/buffer';
 import booleanPointInPolygon from '@turf/boolean-point-in-polygon';
 import bbox from '@turf/bbox';
@@ -483,7 +484,9 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     let active = true;
     setBoundarySourceLabel('Sincronizando límite oficial INE/DGEEC...');
     fetch(
-      `/api/geo/district?name=${encodeURIComponent(district.name)}&alt=${encodeURIComponent(district.gaulAdm2)}&lat=${district.lat}&lon=${district.lon}`
+      apiUrl(
+        `/api/geo/district?name=${encodeURIComponent(district.name)}&alt=${encodeURIComponent(district.gaulAdm2)}&lat=${district.lat}&lon=${district.lon}`
+      )
     )
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP error'))))
       .then((data: RealDistrictGeoResponse) => {
@@ -844,7 +847,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     let active = true;
     setS2ScenesLoading(true);
     fetch(
-      `/api/geo/s2-scenes?lat=${mapCenterLat.toFixed(3)}&lon=${mapCenterLon.toFixed(3)}`
+      apiUrl(`/api/geo/s2-scenes?lat=${mapCenterLat.toFixed(3)}&lon=${mapCenterLon.toFixed(3)}`)
     )
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP error'))))
       .then((data: S2WaterScenesResponse) => {
@@ -1023,7 +1026,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       }
 
       const resp = await fetch(
-        `/api/geo/buildings?south=${qSouth}&west=${qWest}&north=${qNorth}&east=${qEast}`
+        apiUrl(`/api/geo/buildings?south=${qSouth}&west=${qWest}&north=${qNorth}&east=${qEast}`)
       );
       if (!resp.ok) throw new Error('HTTP error');
       const data = (await resp.json()) as BuildingsApiResponse;

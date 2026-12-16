@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import {apiUrl} from './apiBase';
 import {
   FloodRiskLevel,
   computeFloodRiskIndex,
@@ -574,7 +575,7 @@ export async function buildSheltersFromMappedRows(
     for (let i = 0; i < uniqueUrls.length; i += 200) {
       const chunk = uniqueUrls.slice(i, i + 200);
       try {
-        const resp = await fetch('/api/geo/resolve-maps-urls', {
+        const resp = await fetch(apiUrl('/api/geo/resolve-maps-urls'), {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({urls: chunk}),
@@ -631,7 +632,7 @@ export async function buildSheltersFromMappedRows(
 }
 
 export async function fetchGoogleSheetWorkbook(): Promise<ArrayBuffer> {
-  const resp = await fetch('/api/geo/shelters-sheet');
+  const resp = await fetch(apiUrl('/api/geo/shelters-sheet'));
   if (!resp.ok) {
     let msg = `Error HTTP ${resp.status} al sincronizar la matriz de refugios`;
     try {
