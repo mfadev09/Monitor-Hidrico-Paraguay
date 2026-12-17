@@ -18,6 +18,11 @@ export interface S1SceneItem {
   bbox: [number, number, number, number]; // [west, south, east, north]
 }
 
+export interface JrcSceneItem {
+  id: string;
+  bbox: [number, number, number, number];
+}
+
 export interface S2WaterScenesResponse {
   source: string;
   baselineWindowLabel?: string;
@@ -30,14 +35,27 @@ export interface S2WaterScenesResponse {
   currentDate: string | null;
   currentCloudPct: number | null;
   currentItems: S2SceneItem[];
+  fallbackClearDate?: string | null;
+  fallbackClearCurItems?: S2SceneItem[];
   s1BaselineDate?: string | null;
   s1BaselineItems?: S1SceneItem[];
   s1CurrentDate?: string | null;
   s1CurrentItems?: S1SceneItem[];
+  jrcSource?: string;
+  jrcItems?: JrcSceneItem[];
 }
 
 export type SatelliteSensorMode = 's2-mndwi' | 's1-sar' | 'fusion';
-export type SatelliteWaterViewMode = 'both' | 'november' | 'current';
+export type SatelliteWaterViewMode = 'both' | 'new-only' | 'november' | 'current';
+
+export interface SentinelSpatialMask {
+  key: string;
+  buffer5kmBbox: [number, number, number, number]; // [west, south, east, north]
+  classifyPoint: (lat: number, lon: number) => 0 | 1 | 2; // 0=outside, 1=district, 2=buffer5km
+  isGentleSlope?: (lat: number, lon: number) => boolean;
+  sampleSrtm?: (lat: number, lon: number) => {elevM: number; slopeDeg: number} | null;
+  maxRiverSurgeElevM?: number;
+}
 
 export interface SatelliteWaterMetrics {
   baseValidPct: number | null;
@@ -49,7 +67,11 @@ export interface SatelliteWaterMetrics {
   newExpansionKm2: number | null;
   deltaAreaKm2: number | null;
   deltaAreaPct: number | null;
+  districtWaterKm2: number | null;
+  buffer5kmWaterKm2: number | null;
+  totalZoneWaterKm2: number | null;
   tilesSampled: number;
+  jrcMaskActive?: boolean;
 }
 
 export interface SentinelWaterConfig {
@@ -60,8 +82,12 @@ export interface SentinelWaterConfig {
   sarDbThreshold: number;
   novItems: S2SceneItem[];
   curItems: S2SceneItem[];
+  fallbackCurItems?: S2SceneItem[];
   s1BaseItems: S1SceneItem[];
   s1CurItems: S1SceneItem[];
+  jrcItems?: JrcSceneItem[];
+  showSarBackdrop?: boolean;
+  spatialMask?: SentinelSpatialMask;
 }
 
 function tileCenterLonLat(z: number, x: number, y: number): {lat: number; lon: number} {
@@ -70,6 +96,37 @@ function tileCenterLonLat(z: number, x: number, y: number): {lat: number; lon: n
   const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / n)));
   const lat = (latRad * 180) / Math.PI;
   return {lat, lon};
+}
+
+function tileBbox(z: number, x: number, y: number): [number, number, number, number] {
+  const n = Math.pow(2, z);
+  const west = (x / n) * 360 - 180;
+  const east = ((x + 1) / n) * 360 - 180;
+  const north =
+    (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+  const south =
+    (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n))) * 180) / Math.PI;
+  return [west, south, east, north];
+}
+
+function bboxesOverlap(
+  a: [number, number, number, number],
+  b: [number, number, number, number]
+): boolean {
+  return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+}
+
+function lonToTileX(lon: number, z: number): number {
+  const n = Math.pow(2, z);
+  return Math.max(0, Math.min(n - 1, Math.floor(((lon + 180) / 360) * n)));
+}
+
+function latToTileY(lat: number, z: number): number {
+  const n = Math.pow(2, z);
+  const latRad = (lat * Math.PI) / 180;
+  const y =
+    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+  return Math.max(0, Math.min(n - 1, Math.floor(y)));
 }
 
 function pickSceneForTile<T extends {bbox: [number, number, number, number]}>(
@@ -134,7 +191,7 @@ function fetchTilePixels(
     img.src = url;
   });
 
-  if (satPixelsCache.size > 480) {
+  if (satPixelsCache.size > 600) {
     const first = satPixelsCache.keys().next().value;
     if (first) satPixelsCache.delete(first);
   }
@@ -163,32 +220,459 @@ function fetchS1VvTilePixels(z: number, x: number, y: number, itemId: string) {
   );
 }
 
+function fetchS1VhTilePixels(z: number, x: number, y: number, itemId: string) {
+  return fetchTilePixels(
+    `s1vh:${itemId}:${z}/${x}/${y}`,
+    apiUrl(`/api/geo/s1-vh/${z}/${x}/${y}.png?item=${encodeURIComponent(itemId)}`)
+  );
+}
+
+function fetchJrcOccurrencePixels(z: number, x: number, y: number, itemId: string) {
+  return fetchTilePixels(
+    `jrcocc:${itemId}:${z}/${x}/${y}`,
+    apiUrl(
+      `/api/geo/jrc-occurrence/${z}/${x}/${y}.png?item=${encodeURIComponent(itemId)}`
+    )
+  );
+}
+
 /**
  * ESA Sen2Cor SCL QA filter:
  * Discard classes 0 (No Data), 1 (Saturated/Defective), 3 (Cloud Shadows),
  * 8 (Cloud Medium Prob), 9 (Cloud High Prob), 10 (Thin Cirrus), 11 (Snow/Ice).
- * Keep classes 2 (Dark Area Pixels), 4 (Vegetation), 5 (Not Vegetated), 6 (Water), 7 (Unclassified).
+ * Keep classes 2 (Dark Area Pixels - handled strictly in water threshold), 4 (Vegetation),
+ * 5 (Not Vegetated), 6 (Water), 7 (Unclassified).
  */
 function isSclQaValid(sclClass: number): boolean {
   return sclClass === 2 || (sclClass >= 4 && sclClass <= 7);
 }
 
-interface TileStatRecord {
-  generation: number;
-  totalPx: number;
+function evalS2Pixel(
+  sclPixels: Uint8ClampedArray | null,
+  mndwiPixels: Uint8ClampedArray | null,
+  p: number,
+  mndwiThresh: number
+): {valid: boolean; water: boolean} {
+  if (sclPixels === null || sclPixels[p + 3] <= 128) {
+    return {valid: false, water: false};
+  }
+  const scl = sclPixels[p];
+  if (!isSclQaValid(scl)) {
+    return {valid: false, water: false};
+  }
+  if (mndwiPixels !== null && mndwiPixels[p + 3] > 128) {
+    const mndwi = (mndwiPixels[p] / 255) * 2 - 1;
+    const water =
+      scl === 2
+        ? mndwi >= Math.max(0.18, mndwiThresh + 0.18)
+        : mndwi >= mndwiThresh;
+    return {valid: true, water};
+  }
+  return {valid: true, water: scl === 6};
+}
+
+function buildSpatialZoneGrid(
+  mask: SentinelSpatialMask,
+  z: number,
+  x: number,
+  y: number
+): {grid: Uint8Array; zoneCount: number} | null {
+  const tb = tileBbox(z, x, y);
+  if (!bboxesOverlap(tb, mask.buffer5kmBbox)) {
+    return null;
+  }
+
+  const STEP = 4;
+  const gw = 256 / STEP; // 64
+  const gh = 256 / STEP; // 64
+  const grid = new Uint8Array(gw * gh);
+  const n = Math.pow(2, z);
+  let zoneCount = 0;
+
+  for (let gy = 0; gy < gh; gy++) {
+    const py = gy * STEP + STEP / 2;
+    const lat =
+      (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + py / 256)) / n))) * 180) /
+      Math.PI;
+    for (let gx = 0; gx < gw; gx++) {
+      const px = gx * STEP + STEP / 2;
+      const lon = ((x + px / 256) / n) * 360 - 180;
+      const cls = mask.classifyPoint(lat, lon);
+      grid[gy * gw + gx] = cls;
+      if (cls !== 0) zoneCount++;
+    }
+  }
+
+  return zoneCount > 0 ? {grid, zoneCount} : null;
+}
+
+interface EvaluatedTileMasks {
+  w: number;
+  h: number;
+  spatialGrid: Uint8Array | null;
+  baseWaterArr: Uint8Array;
+  jrcPermanentArr: Uint8Array;
+  curWaterArr: Uint8Array;
+  newFloodArr: Uint8Array;
+  sarGrayArr: Uint8Array;
+  hasJrcData: boolean;
+  zoneTotalPx: number;
   baseValidPx: number;
   curValidPx: number;
   comparablePx: number;
   baseWaterKm2: number;
   curWaterKm2: number;
   newExpansionKm2: number;
+  districtWaterKm2: number;
+  buffer5kmWaterKm2: number;
 }
+
+async function evaluateTileInAoi(
+  z: number,
+  x: number,
+  y: number,
+  cfgSnap: SentinelWaterConfig,
+  spatialGrid: Uint8Array | null
+): Promise<EvaluatedTileMasks | null> {
+  const s2BaseScene = pickSceneForTile(cfgSnap.novItems, z, x, y);
+  const s2CurScene = pickSceneForTile(cfgSnap.curItems, z, x, y);
+  const s2FallbackCand = pickSceneForTile(cfgSnap.fallbackCurItems ?? [], z, x, y);
+  const s2FallbackCurScene =
+    s2FallbackCand && s2FallbackCand.id !== s2CurScene?.id ? s2FallbackCand : null;
+  const s1BaseScene = pickSceneForTile(cfgSnap.s1BaseItems, z, x, y);
+  const s1CurScene = pickSceneForTile(cfgSnap.s1CurItems, z, x, y);
+  const jrcScene = pickSceneForTile(cfgSnap.jrcItems ?? [], z, x, y);
+
+  const usesS2 =
+    cfgSnap.sensorMode === 's2-mndwi' || cfgSnap.sensorMode === 'fusion';
+  const usesS1 =
+    cfgSnap.sensorMode === 's1-sar' || cfgSnap.sensorMode === 'fusion';
+
+  const hasAnySource =
+    (usesS2 && (s2BaseScene || s2CurScene || s2FallbackCurScene)) ||
+    (usesS1 && (s1BaseScene || s1CurScene));
+
+  if (!hasAnySource) return null;
+
+  const [
+    s2BaseScl,
+    s2BaseMndwi,
+    s2CurScl,
+    s2CurMndwi,
+    s2FbScl,
+    s2FbMndwi,
+    s1BaseVv,
+    s1BaseVh,
+    s1CurVv,
+    s1CurVh,
+    jrcOcc,
+  ] = await Promise.all([
+    usesS2 && s2BaseScene
+      ? fetchSclTilePixels(z, x, y, s2BaseScene.id)
+      : Promise.resolve(null),
+    usesS2 && s2BaseScene
+      ? fetchMndwiTilePixels(z, x, y, s2BaseScene.id)
+      : Promise.resolve(null),
+    usesS2 && s2CurScene
+      ? fetchSclTilePixels(z, x, y, s2CurScene.id)
+      : Promise.resolve(null),
+    usesS2 && s2CurScene
+      ? fetchMndwiTilePixels(z, x, y, s2CurScene.id)
+      : Promise.resolve(null),
+    usesS2 && s2FallbackCurScene
+      ? fetchSclTilePixels(z, x, y, s2FallbackCurScene.id)
+      : Promise.resolve(null),
+    usesS2 && s2FallbackCurScene
+      ? fetchMndwiTilePixels(z, x, y, s2FallbackCurScene.id)
+      : Promise.resolve(null),
+    usesS1 && s1BaseScene
+      ? fetchS1VvTilePixels(z, x, y, s1BaseScene.id)
+      : Promise.resolve(null),
+    usesS1 && s1BaseScene
+      ? fetchS1VhTilePixels(z, x, y, s1BaseScene.id)
+      : Promise.resolve(null),
+    usesS1 && s1CurScene
+      ? fetchS1VvTilePixels(z, x, y, s1CurScene.id)
+      : Promise.resolve(null),
+    usesS1 && s1CurScene
+      ? fetchS1VhTilePixels(z, x, y, s1CurScene.id)
+      : Promise.resolve(null),
+    jrcScene ? fetchJrcOccurrencePixels(z, x, y, jrcScene.id) : Promise.resolve(null),
+  ]);
+
+  const w = 256;
+  const h = 256;
+  const totalPx = w * h;
+
+  const n = Math.pow(2, z);
+  const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / n)));
+  const metersPerPixel = (156543.03392 * Math.cos(latRad)) / Math.pow(2, z);
+  const pixelAreaKm2 = (metersPerPixel * metersPerPixel) / 1e6;
+
+  const mndwiThresh = cfgSnap.mndwiThreshold;
+  const sarThresh = cfgSnap.sarDbThreshold;
+
+  const zoneArr = new Uint8Array(totalPx);
+  const baseValidArr = new Uint8Array(totalPx);
+  const curValidArr = new Uint8Array(totalPx);
+  const baseWaterArr = new Uint8Array(totalPx);
+  const jrcPermanentArr = new Uint8Array(totalPx);
+  const curWaterArr = new Uint8Array(totalPx);
+  const newFloodArr = new Uint8Array(totalPx);
+  const sarGrayArr = new Uint8Array(totalPx);
+
+  let hasJrcData = false;
+  let zoneTotalPx = 0;
+  let baseValidPx = 0;
+  let curValidPx = 0;
+  let comparablePx = 0;
+  let baseWaterComparablePx = 0;
+  let curWaterComparablePx = 0;
+  let newExpansionPx = 0;
+  let districtWaterPx = 0;
+  let buffer5kmWaterPx = 0;
+
+  // Pass 1: Clip strictly to District + 5 km Buffer & classify optical/radar/JRC pixels
+  for (let i = 0; i < totalPx; i++) {
+    const px = i % w;
+    const py = (i - px) / w;
+    let zoneCls = 1;
+    if (spatialGrid) {
+      const gx = px >> 2;
+      const gy = py >> 2;
+      zoneCls = spatialGrid[gy * 64 + gx];
+    }
+    zoneArr[i] = zoneCls;
+    if (zoneCls === 0) continue;
+    zoneTotalPx++;
+
+    const p = i * 4;
+
+    // JRC Global Surface Water (1984-2021) permanent water mask (occurrence >= 80%)
+    let isJrcPermanent = false;
+    if (jrcOcc !== null && jrcOcc[p + 3] > 128) {
+      hasJrcData = true;
+      const occPct = (jrcOcc[p] / 255) * 100;
+      if (occPct >= 80) {
+        isJrcPermanent = true;
+        jrcPermanentArr[i] = 1;
+      }
+    }
+
+    // Store Sentinel-1 SAR backscatter grayscale (0..255) inside AOI for radar backdrop
+    if (usesS1 && s1CurVv !== null && s1CurVv[p + 3] > 128) {
+      const vvLin = Math.max(0.0001, (s1CurVv[p] / 255) * 0.08);
+      const vvDb = 10 * Math.log10(vvLin);
+      const norm = Math.max(0, Math.min(1, (vvDb + 25) / 20));
+      sarGrayArr[i] = Math.round(norm * 255);
+    }
+
+    // Sentinel-2 Optical evaluation: newest pass (e.g. Dec 16) reinforced by clear recent pass (e.g. Dec 13) where cloudy
+    const s2BaseEval = usesS2
+      ? evalS2Pixel(s2BaseScl, s2BaseMndwi, p, mndwiThresh)
+      : {valid: false, water: false};
+    const s2BaseValid = s2BaseEval.valid;
+    const s2BaseWater = s2BaseEval.water;
+
+    let s2CurEval = usesS2
+      ? evalS2Pixel(s2CurScl, s2CurMndwi, p, mndwiThresh)
+      : {valid: false, water: false};
+    if (usesS2 && !s2CurEval.valid && s2FbScl !== null) {
+      s2CurEval = evalS2Pixel(s2FbScl, s2FbMndwi, p, mndwiThresh);
+    }
+    const s2CurValid = s2CurEval.valid;
+    const s2CurWater = s2CurEval.water;
+
+    // Dual-polarization Sentinel-1 RTC SAR (VV + VH cross-pol discrimination reduces dry Chaco soil false positives)
+    let s1BaseValid = false;
+    let s1BaseWater = false;
+    if (usesS1 && s1BaseVv !== null && s1BaseVv[p + 3] > 128) {
+      s1BaseValid = true;
+      const vvLin = Math.max(0.0001, (s1BaseVv[p] / 255) * 0.08);
+      const vvDb = 10 * Math.log10(vvLin);
+      const hasVh = s1BaseVh !== null && s1BaseVh[p + 3] > 128;
+      const vhDb = hasVh
+        ? 10 * Math.log10(Math.max(0.0001, (s1BaseVh![p] / 255) * 0.03))
+        : -99;
+      s1BaseWater = vvDb <= sarThresh && (!hasVh || vhDb <= sarThresh - 4.0);
+    }
+
+    let s1CurValid = false;
+    let s1CurWater = false;
+    if (usesS1 && s1CurVv !== null && s1CurVv[p + 3] > 128) {
+      s1CurValid = true;
+      const vvLin = Math.max(0.0001, (s1CurVv[p] / 255) * 0.08);
+      const vvDb = 10 * Math.log10(vvLin);
+      const hasVh = s1CurVh !== null && s1CurVh[p + 3] > 128;
+      const vhDb = hasVh
+        ? 10 * Math.log10(Math.max(0.0001, (s1CurVh![p] / 255) * 0.03))
+        : -99;
+      s1CurWater = vvDb <= sarThresh && (!hasVh || vhDb <= sarThresh - 4.0);
+    }
+
+    let baseValid = false;
+    let baseWater = false;
+    let curValid = false;
+    let curWater = false;
+
+    if (cfgSnap.sensorMode === 's2-mndwi') {
+      baseValid = s2BaseValid;
+      baseWater = s2BaseWater;
+      curValid = s2CurValid;
+      curWater = s2CurWater;
+    } else if (cfgSnap.sensorMode === 's1-sar') {
+      baseValid = s1BaseValid;
+      baseWater = s1BaseWater;
+      curValid = s1CurValid;
+      curWater = s1CurWater;
+    } else {
+      baseValid = s2BaseValid || s1BaseValid;
+      baseWater = s2BaseValid
+        ? s2BaseWater
+        : s1BaseValid
+          ? s1BaseWater
+          : false;
+      curValid = s2CurValid || s1CurValid;
+      curWater = s2CurValid
+        ? s2CurWater
+        : s1CurValid
+          ? s1CurWater
+          : false;
+    }
+
+    const effectiveBaseWater = baseWater || isJrcPermanent;
+
+    if (baseValid || isJrcPermanent) {
+      baseValidArr[i] = 1;
+      baseValidPx++;
+      if (effectiveBaseWater) {
+        baseWaterArr[i] = 1;
+      }
+    }
+    if (curValid) {
+      curValidArr[i] = 1;
+      curValidPx++;
+      if (curWater) {
+        curWaterArr[i] = 1;
+      }
+    }
+    if ((baseValid || isJrcPermanent) && curValid) {
+      comparablePx++;
+      if (effectiveBaseWater) baseWaterComparablePx++;
+      if (curWater) curWaterComparablePx++;
+    }
+  }
+
+  // Pass 2: 3x3 spatial coherence despeckling + NASA SRTM slope & river-surge filtering
+  const maxSurgeElevM = cfgSnap.spatialMask?.maxRiverSurgeElevM;
+  const minCoherenceNeighbors = cfgSnap.sensorMode === 's1-sar' ? 4 : 3;
+
+  for (let i = 0; i < totalPx; i++) {
+    const zoneCls = zoneArr[i];
+    if (zoneCls === 0) continue;
+
+    if (
+      baseValidArr[i] !== 1 ||
+      curValidArr[i] !== 1 ||
+      jrcPermanentArr[i] === 1 ||
+      baseWaterArr[i] !== 0 ||
+      curWaterArr[i] !== 1
+    ) {
+      continue;
+    }
+
+    const px = i % w;
+    const py = (i - px) / w;
+
+    let curNeighbors = 0;
+    let baseNeighbors = 0;
+    const yMin = Math.max(0, py - 1);
+    const yMax = Math.min(h - 1, py + 1);
+    const xMin = Math.max(0, px - 1);
+    const xMax = Math.min(w - 1, px + 1);
+    for (let ny = yMin; ny <= yMax; ny++) {
+      const rowOff = ny * w;
+      for (let nx = xMin; nx <= xMax; nx++) {
+        if (nx === px && ny === py) continue;
+        const nIdx = rowOff + nx;
+        if (curWaterArr[nIdx] === 1) curNeighbors++;
+        if (baseWaterArr[nIdx] === 1 || jrcPermanentArr[nIdx] === 1) {
+          baseNeighbors++;
+        }
+      }
+    }
+    if (curNeighbors < minCoherenceNeighbors && baseNeighbors === 0) {
+      continue;
+    }
+
+    const fracX = (px + 0.5) / w;
+    const fracY = (py + 0.5) / h;
+    const pixLon = ((x + fracX) / n) * 360 - 180;
+    const pixLat =
+      (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + fracY)) / n))) * 180) /
+      Math.PI;
+
+    if (cfgSnap.spatialMask?.sampleSrtm) {
+      const srtm = cfgSnap.spatialMask.sampleSrtm(pixLat, pixLon);
+      if (srtm) {
+        if (srtm.slopeDeg > 8.0) continue;
+        if (maxSurgeElevM !== undefined && srtm.elevM > maxSurgeElevM) continue;
+      }
+    } else if (cfgSnap.spatialMask?.isGentleSlope) {
+      if (!cfgSnap.spatialMask.isGentleSlope(pixLat, pixLon)) {
+        continue;
+      }
+    }
+
+    newFloodArr[i] = 1;
+    newExpansionPx++;
+    if (zoneCls === 1) districtWaterPx++;
+    else if (zoneCls === 2) buffer5kmWaterPx++;
+  }
+
+  return {
+    w,
+    h,
+    spatialGrid,
+    baseWaterArr,
+    jrcPermanentArr,
+    curWaterArr,
+    newFloodArr,
+    sarGrayArr,
+    hasJrcData,
+    zoneTotalPx,
+    baseValidPx,
+    curValidPx,
+    comparablePx,
+    baseWaterKm2: baseWaterComparablePx * pixelAreaKm2,
+    curWaterKm2: curWaterComparablePx * pixelAreaKm2,
+    newExpansionKm2: newExpansionPx * pixelAreaKm2,
+    districtWaterKm2: districtWaterPx * pixelAreaKm2,
+    buffer5kmWaterKm2: buffer5kmWaterPx * pixelAreaKm2,
+  };
+}
+
+const EMPTY_METRICS: SatelliteWaterMetrics = {
+  baseValidPct: null,
+  curValidPct: null,
+  comparablePct: null,
+  lowCoverageWarning: false,
+  baseWaterKm2: null,
+  curWaterKm2: null,
+  newExpansionKm2: null,
+  deltaAreaKm2: null,
+  deltaAreaPct: null,
+  districtWaterKm2: null,
+  buffer5kmWaterKm2: null,
+  totalZoneWaterKm2: null,
+  tilesSampled: 0,
+  jrcMaskActive: false,
+};
 
 export class SentinelWaterOverlayLayer extends L.GridLayer {
   private cfg: SentinelWaterConfig;
   private onMetricsChange?: (metrics: SatelliteWaterMetrics) => void;
-  private generation = 0;
-  private tileStats = new Map<string, TileStatRecord>();
+  private zonalGen = 0;
 
   constructor(
     cfg: SentinelWaterConfig,
@@ -204,19 +688,15 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
     });
     this.cfg = cfg;
     this.onMetricsChange = onMetricsChange;
-
-    this.on('tileunload', (ev: L.TileEvent) => {
-      const key = `${ev.coords.z}/${ev.coords.x}/${ev.coords.y}`;
-      if (this.tileStats.delete(key)) {
-        this.emitMetrics();
-      }
-    });
+    this.recomputeZonalMetrics();
   }
 
   public updateConfig(next: SentinelWaterConfig): void {
     const sameEnabled = this.cfg.enabled === next.enabled;
     const sameView = this.cfg.viewMode === next.viewMode;
     const sameSensor = this.cfg.sensorMode === next.sensorMode;
+    const sameBackdrop =
+      Boolean(this.cfg.showSarBackdrop) === Boolean(next.showSarBackdrop);
     const sameMndwi = Math.abs(this.cfg.mndwiThreshold - next.mndwiThreshold) < 1e-6;
     const sameSar = Math.abs(this.cfg.sarDbThreshold - next.sarDbThreshold) < 1e-6;
     const sameNov =
@@ -225,111 +705,184 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
     const sameCur =
       this.cfg.curItems.map((i) => i.id).join(',') ===
       next.curItems.map((i) => i.id).join(',');
+    const sameFallbackCur =
+      (this.cfg.fallbackCurItems ?? []).map((i) => i.id).join(',') ===
+      (next.fallbackCurItems ?? []).map((i) => i.id).join(',');
     const sameS1Base =
       this.cfg.s1BaseItems.map((i) => i.id).join(',') ===
       next.s1BaseItems.map((i) => i.id).join(',');
     const sameS1Cur =
       this.cfg.s1CurItems.map((i) => i.id).join(',') ===
       next.s1CurItems.map((i) => i.id).join(',');
+    const sameJrc =
+      (this.cfg.jrcItems ?? []).map((i) => i.id).join(',') ===
+      (next.jrcItems ?? []).map((i) => i.id).join(',');
 
-    this.cfg = next;
-    if (
+    const sameSpatial =
+      (this.cfg.spatialMask?.key ?? '') === (next.spatialMask?.key ?? '');
+
+    const analysisChanged =
       !sameEnabled ||
-      !sameView ||
       !sameSensor ||
       !sameMndwi ||
       !sameSar ||
       !sameNov ||
       !sameCur ||
+      !sameFallbackCur ||
       !sameS1Base ||
-      !sameS1Cur
-    ) {
-      this.generation += 1;
-      this.tileStats.clear();
-      this.emitMetrics();
+      !sameS1Cur ||
+      !sameJrc ||
+      !sameSpatial;
+
+    this.cfg = next;
+
+    if (analysisChanged) {
+      this.recomputeZonalMetrics();
+    }
+    if (analysisChanged || !sameView || !sameBackdrop) {
       this.redraw();
     }
   }
 
-  private emitMetrics(): void {
-    if (!this.onMetricsChange) return;
+  /**
+   * Computes zonal metrics once over a fixed canonical tile grid covering ONLY
+   * the selected district + 5 km buffer, so panning or zooming never alters metrics.
+   */
+  private recomputeZonalMetrics(): void {
+    this.zonalGen += 1;
+    const genSnap = this.zonalGen;
+    const cfgSnap = this.cfg;
 
-    if (!this.cfg.enabled || this.tileStats.size === 0) {
-      this.onMetricsChange({
-        baseValidPct: null,
-        curValidPct: null,
-        comparablePct: null,
-        lowCoverageWarning: false,
-        baseWaterKm2: null,
-        curWaterKm2: null,
-        newExpansionKm2: null,
-        deltaAreaKm2: null,
-        deltaAreaPct: null,
-        tilesSampled: 0,
-      });
+    if (!cfgSnap.enabled || !cfgSnap.spatialMask) {
+      this.onMetricsChange?.(EMPTY_METRICS);
       return;
     }
 
-    let totalPx = 0;
-    let baseValidPx = 0;
-    let curValidPx = 0;
-    let comparablePx = 0;
-    let baseWaterKm2 = 0;
-    let curWaterKm2 = 0;
-    let newExpansionKm2 = 0;
+    const usesS2 =
+      cfgSnap.sensorMode === 's2-mndwi' || cfgSnap.sensorMode === 'fusion';
+    const usesS1 =
+      cfgSnap.sensorMode === 's1-sar' || cfgSnap.sensorMode === 'fusion';
+    const hasAnySource =
+      (usesS2 && (cfgSnap.novItems.length > 0 || cfgSnap.curItems.length > 0)) ||
+      (usesS1 && (cfgSnap.s1BaseItems.length > 0 || cfgSnap.s1CurItems.length > 0));
 
-    for (const rec of this.tileStats.values()) {
-      if (rec.generation !== this.generation) continue;
-      totalPx += rec.totalPx;
-      baseValidPx += rec.baseValidPx;
-      curValidPx += rec.curValidPx;
-      comparablePx += rec.comparablePx;
-      baseWaterKm2 += rec.baseWaterKm2;
-      curWaterKm2 += rec.curWaterKm2;
-      newExpansionKm2 += rec.newExpansionKm2;
-    }
-
-    if (totalPx === 0) {
-      this.onMetricsChange({
-        baseValidPct: null,
-        curValidPct: null,
-        comparablePct: null,
-        lowCoverageWarning: false,
-        baseWaterKm2: null,
-        curWaterKm2: null,
-        newExpansionKm2: null,
-        deltaAreaKm2: null,
-        deltaAreaPct: null,
-        tilesSampled: 0,
-      });
+    if (!hasAnySource) {
+      this.onMetricsChange?.(EMPTY_METRICS);
       return;
     }
 
-    const baseValidPct = Number(((baseValidPx / totalPx) * 100).toFixed(1));
-    const curValidPct = Number(((curValidPx / totalPx) * 100).toFixed(1));
-    const comparablePct = Number(((comparablePx / totalPx) * 100).toFixed(1));
-    const lowCoverageWarning =
-      baseValidPct < 85 || curValidPct < 85 || comparablePct < 85;
+    // Clear previous district metrics immediately while new AOI tiles compute
+    this.onMetricsChange?.(EMPTY_METRICS);
 
-    const baseKm2 = Number(baseWaterKm2.toFixed(2));
-    const curKm2 = Number(curWaterKm2.toFixed(2));
-    const expKm2 = Number(newExpansionKm2.toFixed(2));
-    const deltaKm2 = Number((curKm2 - baseKm2).toFixed(2));
-    const deltaPct =
-      baseKm2 > 0.01 ? Number(((deltaKm2 / baseKm2) * 100).toFixed(1)) : null;
+    const [bw, bs, be, bn] = cfgSnap.spatialMask.buffer5kmBbox;
+    let z = 8;
+    let xMin = 0;
+    let xMax = 0;
+    let yMin = 0;
+    let yMax = 0;
 
-    this.onMetricsChange({
-      baseValidPct,
-      curValidPct,
-      comparablePct,
-      lowCoverageWarning,
-      baseWaterKm2: baseKm2,
-      curWaterKm2: curKm2,
-      newExpansionKm2: expKm2,
-      deltaAreaKm2: deltaKm2,
-      deltaAreaPct: deltaPct,
-      tilesSampled: this.tileStats.size,
-    });
+    for (const candZ of [12, 11, 10, 9, 8]) {
+      const tx0 = lonToTileX(bw, candZ);
+      const tx1 = lonToTileX(be, candZ);
+      const ty0 = latToTileY(bn, candZ);
+      const ty1 = latToTileY(bs, candZ);
+      const count = (tx1 - tx0 + 1) * (ty1 - ty0 + 1);
+      z = candZ;
+      xMin = tx0;
+      xMax = tx1;
+      yMin = ty0;
+      yMax = ty1;
+      if (count <= 25) break;
+    }
+
+    const tileTasks: Array<Promise<EvaluatedTileMasks | null>> = [];
+    for (let ty = yMin; ty <= yMax; ty++) {
+      for (let tx = xMin; tx <= xMax; tx++) {
+        const built = buildSpatialZoneGrid(cfgSnap.spatialMask, z, tx, ty);
+        if (!built) continue;
+        tileTasks.push(evaluateTileInAoi(z, tx, ty, cfgSnap, built.grid));
+      }
+    }
+
+    if (tileTasks.length === 0) {
+      this.onMetricsChange?.(EMPTY_METRICS);
+      return;
+    }
+
+    Promise.all(tileTasks)
+      .then((results) => {
+        if (this.zonalGen !== genSnap || !this.onMetricsChange) return;
+
+        let zoneTotalPx = 0;
+        let baseValidPx = 0;
+        let curValidPx = 0;
+        let comparablePx = 0;
+        let baseWaterKm2 = 0;
+        let curWaterKm2 = 0;
+        let newExpansionKm2 = 0;
+        let districtWaterKm2 = 0;
+        let buffer5kmWaterKm2 = 0;
+        let tilesSampled = 0;
+        let jrcMaskActive = false;
+
+        for (const r of results) {
+          if (!r || r.zoneTotalPx === 0) continue;
+          tilesSampled++;
+          if (r.hasJrcData) jrcMaskActive = true;
+          zoneTotalPx += r.zoneTotalPx;
+          baseValidPx += r.baseValidPx;
+          curValidPx += r.curValidPx;
+          comparablePx += r.comparablePx;
+          baseWaterKm2 += r.baseWaterKm2;
+          curWaterKm2 += r.curWaterKm2;
+          newExpansionKm2 += r.newExpansionKm2;
+          districtWaterKm2 += r.districtWaterKm2;
+          buffer5kmWaterKm2 += r.buffer5kmWaterKm2;
+        }
+
+        if (zoneTotalPx === 0 || tilesSampled === 0) {
+          this.onMetricsChange(EMPTY_METRICS);
+          return;
+        }
+
+        const baseValidPct = Number(((baseValidPx / zoneTotalPx) * 100).toFixed(1));
+        const curValidPct = Number(((curValidPx / zoneTotalPx) * 100).toFixed(1));
+        const comparablePct = Number(((comparablePx / zoneTotalPx) * 100).toFixed(1));
+        const lowCoverageWarning =
+          baseValidPct < 85 || curValidPct < 85 || comparablePct < 85;
+
+        const baseKm2 = Number(baseWaterKm2.toFixed(2));
+        const curKm2 = Number(curWaterKm2.toFixed(2));
+        const distKm2 = Number(districtWaterKm2.toFixed(2));
+        const bufKm2 = Number(buffer5kmWaterKm2.toFixed(2));
+        const totalNewKm2 = Number((distKm2 + bufKm2).toFixed(2));
+        const expKm2 = Number(Math.max(newExpansionKm2, totalNewKm2).toFixed(2));
+        const deltaKm2 = Number((curKm2 - baseKm2).toFixed(2));
+        const deltaPct =
+          baseKm2 > 0.01 ? Number(((deltaKm2 / baseKm2) * 100).toFixed(1)) : null;
+
+        this.onMetricsChange({
+          baseValidPct,
+          curValidPct,
+          comparablePct,
+          lowCoverageWarning,
+          baseWaterKm2: baseKm2,
+          curWaterKm2: curKm2,
+          newExpansionKm2: expKm2,
+          deltaAreaKm2: deltaKm2,
+          deltaAreaPct: deltaPct,
+          districtWaterKm2: distKm2,
+          buffer5kmWaterKm2: bufKm2,
+          totalZoneWaterKm2: totalNewKm2,
+          tilesSampled,
+          jrcMaskActive,
+        });
+      })
+      .catch(() => {
+        if (this.zonalGen === genSnap) {
+          this.onMetricsChange?.(EMPTY_METRICS);
+        }
+      });
   }
 
   public createTile(coords: L.Coords, done: L.DoneCallback): HTMLElement {
@@ -339,261 +892,120 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
     tile.height = size.y;
 
     const cfgSnap = this.cfg;
-    const genSnap = this.generation;
-    const tileKey = `${coords.z}/${coords.x}/${coords.y}`;
-
-    if (!cfgSnap.enabled) {
+    if (!cfgSnap.enabled || !cfgSnap.spatialMask) {
       setTimeout(() => done(undefined, tile), 0);
       return tile;
     }
 
-    const s2BaseScene = pickSceneForTile(
-      cfgSnap.novItems,
+    const built = buildSpatialZoneGrid(
+      cfgSnap.spatialMask,
       coords.z,
       coords.x,
       coords.y
     );
-    const s2CurScene = pickSceneForTile(
-      cfgSnap.curItems,
-      coords.z,
-      coords.x,
-      coords.y
-    );
-    const s1BaseScene = pickSceneForTile(
-      cfgSnap.s1BaseItems,
-      coords.z,
-      coords.x,
-      coords.y
-    );
-    const s1CurScene = pickSceneForTile(
-      cfgSnap.s1CurItems,
-      coords.z,
-      coords.x,
-      coords.y
-    );
-
-    const usesS2 =
-      cfgSnap.sensorMode === 's2-mndwi' || cfgSnap.sensorMode === 'fusion';
-    const usesS1 =
-      cfgSnap.sensorMode === 's1-sar' || cfgSnap.sensorMode === 'fusion';
-
-    const hasAnySource =
-      (usesS2 && (s2BaseScene || s2CurScene)) ||
-      (usesS1 && (s1BaseScene || s1CurScene));
-
-    if (!hasAnySource) {
+    if (!built) {
       setTimeout(() => done(undefined, tile), 0);
       return tile;
     }
 
-    Promise.all([
-      usesS2 && s2BaseScene
-        ? fetchSclTilePixels(coords.z, coords.x, coords.y, s2BaseScene.id)
-        : Promise.resolve(null),
-      usesS2 && s2BaseScene
-        ? fetchMndwiTilePixels(coords.z, coords.x, coords.y, s2BaseScene.id)
-        : Promise.resolve(null),
-      usesS2 && s2CurScene
-        ? fetchSclTilePixels(coords.z, coords.x, coords.y, s2CurScene.id)
-        : Promise.resolve(null),
-      usesS2 && s2CurScene
-        ? fetchMndwiTilePixels(coords.z, coords.x, coords.y, s2CurScene.id)
-        : Promise.resolve(null),
-      usesS1 && s1BaseScene
-        ? fetchS1VvTilePixels(coords.z, coords.x, coords.y, s1BaseScene.id)
-        : Promise.resolve(null),
-      usesS1 && s1CurScene
-        ? fetchS1VvTilePixels(coords.z, coords.x, coords.y, s1CurScene.id)
-        : Promise.resolve(null),
-    ])
-      .then(
-        ([
-          s2BaseScl,
-          s2BaseMndwi,
-          s2CurScl,
-          s2CurMndwi,
-          s1BaseVv,
-          s1CurVv,
-        ]) => {
-          const ctx = tile.getContext('2d');
-          if (!ctx) {
-            done(undefined, tile);
-            return;
-          }
-
-          const w = tile.width;
-          const h = tile.height;
-          const totalPx = w * h;
-          const out = ctx.createImageData(w, h);
-          const outData = out.data;
-
-          // Mercator pixel area integration (km² per pixel at tile latitude)
-          const n = Math.pow(2, coords.z);
-          const latRad = Math.atan(
-            Math.sinh(Math.PI * (1 - (2 * (coords.y + 0.5)) / n))
-          );
-          const metersPerPixel =
-            (156543.03392 * Math.cos(latRad)) / Math.pow(2, coords.z);
-          const pixelAreaKm2 = (metersPerPixel * metersPerPixel) / 1e6;
-
-          const mndwiThresh = cfgSnap.mndwiThreshold;
-          const sarThresh = cfgSnap.sarDbThreshold;
-
-          let baseValidPx = 0;
-          let curValidPx = 0;
-          let comparablePx = 0;
-          let baseWaterPx = 0;
-          let curWaterPx = 0;
-          let newExpansionPx = 0;
-
-          for (let i = 0; i < totalPx; i++) {
-            const p = i * 4;
-
-            // 1. Evaluate Optical S2 (SCL QA mask + MNDWI threshold)
-            let s2BaseValid = false;
-            let s2BaseWater = false;
-            if (usesS2 && s2BaseScl !== null && s2BaseScl[p + 3] > 128) {
-              const scl = s2BaseScl[p];
-              if (isSclQaValid(scl)) {
-                s2BaseValid = true;
-                if (s2BaseMndwi !== null && s2BaseMndwi[p + 3] > 128) {
-                  const mndwi = (s2BaseMndwi[p] / 255) * 2 - 1;
-                  s2BaseWater = mndwi >= mndwiThresh;
-                } else {
-                  s2BaseWater = scl === 6;
-                }
-              }
-            }
-
-            let s2CurValid = false;
-            let s2CurWater = false;
-            if (usesS2 && s2CurScl !== null && s2CurScl[p + 3] > 128) {
-              const scl = s2CurScl[p];
-              if (isSclQaValid(scl)) {
-                s2CurValid = true;
-                if (s2CurMndwi !== null && s2CurMndwi[p + 3] > 128) {
-                  const mndwi = (s2CurMndwi[p] / 255) * 2 - 1;
-                  s2CurWater = mndwi >= mndwiThresh;
-                } else {
-                  s2CurWater = scl === 6;
-                }
-              }
-            }
-
-            // 2. Evaluate Sentinel-1 RTC SAR VV (0..0.08 linear -> dB)
-            let s1BaseValid = false;
-            let s1BaseWater = false;
-            if (usesS1 && s1BaseVv !== null && s1BaseVv[p + 3] > 128) {
-              s1BaseValid = true;
-              const vvLin = Math.max(0.0001, (s1BaseVv[p] / 255) * 0.08);
-              const vvDb = 10 * Math.log10(vvLin);
-              s1BaseWater = vvDb <= sarThresh;
-            }
-
-            let s1CurValid = false;
-            let s1CurWater = false;
-            if (usesS1 && s1CurVv !== null && s1CurVv[p + 3] > 128) {
-              s1CurValid = true;
-              const vvLin = Math.max(0.0001, (s1CurVv[p] / 255) * 0.08);
-              const vvDb = 10 * Math.log10(vvLin);
-              s1CurWater = vvDb <= sarThresh;
-            }
-
-            // 3. Combine per selected sensorMode
-            let baseValid = false;
-            let baseWater = false;
-            let curValid = false;
-            let curWater = false;
-
-            if (cfgSnap.sensorMode === 's2-mndwi') {
-              baseValid = s2BaseValid;
-              baseWater = s2BaseWater;
-              curValid = s2CurValid;
-              curWater = s2CurWater;
-            } else if (cfgSnap.sensorMode === 's1-sar') {
-              baseValid = s1BaseValid;
-              baseWater = s1BaseWater;
-              curValid = s1CurValid;
-              curWater = s1CurWater;
-            } else {
-              // Fusión S1+S2: optical QA-valid MNDWI prioritized, S1 radar gap-fills clouds/shadow
-              baseValid = s2BaseValid || s1BaseValid;
-              baseWater = s2BaseValid
-                ? s2BaseWater
-                : s1BaseValid
-                  ? s1BaseWater
-                  : false;
-              curValid = s2CurValid || s1CurValid;
-              curWater = s2CurValid
-                ? s2CurWater
-                : s1CurValid
-                  ? s1CurWater
-                  : false;
-            }
-
-            if (baseValid) baseValidPx++;
-            if (curValid) curValidPx++;
-            if (baseValid && curValid) comparablePx++;
-            if (baseValid && baseWater) baseWaterPx++;
-            if (curValid && curWater) curWaterPx++;
-            if (baseValid && curValid && !baseWater && curWater) {
-              newExpansionPx++;
-            }
-
-            if (!baseWater && !curWater) continue;
-
-            if (cfgSnap.viewMode === 'november') {
-              if (baseWater) {
-                outData[p] = 29;
-                outData[p + 1] = 78;
-                outData[p + 2] = 216;
-                outData[p + 3] = 195;
-              }
-            } else if (cfgSnap.viewMode === 'current') {
-              if (curWater) {
-                outData[p] = 103;
-                outData[p + 1] = 232;
-                outData[p + 2] = 249;
-                outData[p + 3] = 220;
-              }
-            } else {
-              if (!baseWater && curWater) {
-                outData[p] = 103;
-                outData[p + 1] = 232;
-                outData[p + 2] = 249;
-                outData[p + 3] = 235;
-              } else if (baseWater && curWater) {
-                outData[p] = 29;
-                outData[p + 1] = 78;
-                outData[p + 2] = 216;
-                outData[p + 3] = 195;
-              } else if (baseWater) {
-                outData[p] = 30;
-                outData[p + 1] = 64;
-                outData[p + 2] = 175;
-                outData[p + 3] = 135;
-              }
-            }
-          }
-
-          if (this.generation === genSnap) {
-            this.tileStats.set(tileKey, {
-              generation: genSnap,
-              totalPx,
-              baseValidPx,
-              curValidPx,
-              comparablePx,
-              baseWaterKm2: baseWaterPx * pixelAreaKm2,
-              curWaterKm2: curWaterPx * pixelAreaKm2,
-              newExpansionKm2: newExpansionPx * pixelAreaKm2,
-            });
-            this.emitMetrics();
-          }
-
-          ctx.putImageData(out, 0, 0);
+    evaluateTileInAoi(coords.z, coords.x, coords.y, cfgSnap, built.grid)
+      .then((res) => {
+        if (!res) {
           done(undefined, tile);
+          return;
         }
-      )
+        const ctx = tile.getContext('2d');
+        if (!ctx) {
+          done(undefined, tile);
+          return;
+        }
+
+        const {
+          w,
+          h,
+          spatialGrid,
+          baseWaterArr,
+          jrcPermanentArr,
+          curWaterArr,
+          newFloodArr,
+          sarGrayArr,
+        } = res;
+        const totalPx = w * h;
+        const out = ctx.createImageData(w, h);
+        const outData = out.data;
+
+        const showSarBg =
+          Boolean(cfgSnap.showSarBackdrop) && cfgSnap.sensorMode !== 's2-mndwi';
+
+        for (let i = 0; i < totalPx; i++) {
+          if (spatialGrid) {
+            const px = i % w;
+            const py = (i - px) / w;
+            const gx = px >> 2;
+            const gy = py >> 2;
+            if (spatialGrid[gy * 64 + gx] === 0) continue;
+          }
+
+          const p = i * 4;
+          const isNew = newFloodArr[i] === 1;
+          const isPermanent =
+            jrcPermanentArr[i] === 1 || baseWaterArr[i] === 1;
+          const isCur = curWaterArr[i] === 1;
+
+          // Render optional Sentinel-1 SAR grayscale backdrop inside District + 5 km Buffer
+          if (showSarBg && sarGrayArr[i] > 0) {
+            const g = sarGrayArr[i];
+            outData[p] = g;
+            outData[p + 1] = g;
+            outData[p + 2] = g;
+            outData[p + 3] = 165;
+          }
+
+          if (cfgSnap.viewMode === 'november') {
+            if (isPermanent) {
+              outData[p] = 23;
+              outData[p + 1] = 100;
+              outData[p + 2] = 173;
+              outData[p + 3] = 195;
+            }
+          } else if (cfgSnap.viewMode === 'new-only') {
+            if (isNew) {
+              outData[p] = 0;
+              outData[p + 1] = 229;
+              outData[p + 2] = 255;
+              outData[p + 3] = 240;
+            }
+          } else if (cfgSnap.viewMode === 'current') {
+            if (isNew) {
+              outData[p] = 0;
+              outData[p + 1] = 229;
+              outData[p + 2] = 255;
+              outData[p + 3] = 240;
+            } else if (isCur) {
+              outData[p] = 23;
+              outData[p + 1] = 100;
+              outData[p + 2] = 173;
+              outData[p + 3] = 185;
+            }
+          } else {
+            // 'both': New floodwater in vivid cyan (#00E5FF) + permanent/baseline channel in deep blue (#1764AD)
+            if (isNew) {
+              outData[p] = 0;
+              outData[p + 1] = 229;
+              outData[p + 2] = 255;
+              outData[p + 3] = 240;
+            } else if (isPermanent) {
+              outData[p] = 23;
+              outData[p + 1] = 100;
+              outData[p + 2] = 173;
+              outData[p + 3] = 185;
+            }
+          }
+        }
+
+        ctx.putImageData(out, 0, 0);
+        done(undefined, tile);
+      })
       .catch(() => {
         done(undefined, tile);
       });

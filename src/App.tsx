@@ -73,7 +73,7 @@ export default function App() {
   const [ineStats, setIneStats] = useState<IneDistrictCensusStats | null>(null);
   const [ineLoading, setIneLoading] = useState<boolean>(false);
   const [exportFeedback, setExportFeedback] = useState<'pdf' | 'txt' | 'csv' | null>(null);
-  const [sensorMode, setSensorMode] = useState<SatelliteSensorMode>('s2-mndwi');
+  const [sensorMode, setSensorMode] = useState<SatelliteSensorMode>('fusion');
   const [satelliteTelemetry, setSatelliteTelemetry] =
     useState<SatelliteTelemetrySnapshot | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('mapa');

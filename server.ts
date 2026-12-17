@@ -1354,6 +1354,11 @@ async function startServer() {
     bbox: [number, number, number, number];
   }
 
+  interface JrcSceneItemServer {
+    id: string;
+    bbox: [number, number, number, number];
+  }
+
   interface S2WaterScenesPayload {
     source: string;
     baselineWindowLabel: string;
@@ -1366,10 +1371,14 @@ async function startServer() {
     currentDate: string | null;
     currentCloudPct: number | null;
     currentItems: S2SceneItemServer[];
+    fallbackClearDate: string | null;
+    fallbackClearCurItems: S2SceneItemServer[];
     s1BaselineDate: string | null;
     s1BaselineItems: S1SceneItemServer[];
     s1CurrentDate: string | null;
     s1CurrentItems: S1SceneItemServer[];
+    jrcSource: string;
+    jrcItems: JrcSceneItemServer[];
   }
 
   const s2ScenesCache = new Map<
@@ -1441,12 +1450,13 @@ async function startServer() {
 
       items.sort((a, b) => {
         if (preferLatest) {
-          const aClear = a.cloud < 10 ? 0 : 1;
-          const bClear = b.cloud < 10 ? 0 : 1;
-          if (aClear !== bClear) return aClear - bClear;
-          return b.datetime.localeCompare(a.datetime);
+          // Prioritize the newest satellite pass date first (e.g. Dec 16, 2026), then lowest cloud cover
+          const aDate = a.datetime.slice(0, 10);
+          const bDate = b.datetime.slice(0, 10);
+          if (aDate !== bDate) return bDate.localeCompare(aDate);
+          return a.cloud - b.cloud;
         }
-        // Baseline: prefer clear scenes (<10%) and closest to oldest edge (-12m)
+        // Baseline: prefer clear scenes (<10%) and lowest cloud cover
         const aClear = a.cloud < 10 ? 0 : 1;
         const bClear = b.cloud < 10 ? 0 : 1;
         if (aClear !== bClear) return aClear - bClear;
@@ -1543,6 +1553,53 @@ async function startServer() {
     }
   }
 
+  async function searchPcJrcGswItems(
+    bbox: [number, number, number, number]
+  ): Promise<JrcSceneItemServer[]> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 14000);
+    try {
+      const resp = await fetch(
+        'https://planetarycomputer.microsoft.com/api/stac/v1/search',
+        {
+          method: 'POST',
+          signal: ctrl.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'GEO-Lab-Paraguay-Monitor/1.0',
+          },
+          body: JSON.stringify({
+            collections: ['jrc-gsw'],
+            bbox,
+            limit: 4,
+          }),
+        }
+      );
+      if (!resp.ok) return [];
+      const json = (await resp.json()) as {
+        features?: Array<{
+          id: string;
+          bbox?: number[];
+        }>;
+      };
+      return (json.features ?? [])
+        .filter((f) => Array.isArray(f.bbox) && f.bbox.length >= 4)
+        .map((f) => ({
+          id: f.id,
+          bbox: [
+            Number(f.bbox![0]),
+            Number(f.bbox![1]),
+            Number(f.bbox![2]),
+            Number(f.bbox![3]),
+          ],
+        }));
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   app.get('/api/geo/s2-scenes', async (req, res) => {
     const latRaw = Number(req.query.lat);
     const lonRaw = Number(req.query.lon);
@@ -1561,7 +1618,7 @@ async function startServer() {
 
     const lat = Number(latRaw.toFixed(2));
     const lon = Number(lonRaw.toFixed(2));
-    const cacheKey = `v2:${lat},${lon}`;
+    const cacheKey = `v5:${lat},${lon}`;
     const now = Date.now();
     const hit = s2ScenesCache.get(cacheKey);
     if (hit && now - hit.fetchedAt < S2_SCENES_TTL_MS) {
@@ -1570,40 +1627,48 @@ async function startServer() {
     }
 
     const bbox: [number, number, number, number] = [
-      lon - 0.1,
-      lat - 0.1,
-      lon + 0.1,
-      lat + 0.1,
+      lon - 0.12,
+      lat - 0.12,
+      lon + 0.12,
+      lat + 0.12,
     ];
 
     const nowDate = new Date();
     const base12mStart = new Date(nowDate);
     base12mStart.setUTCMonth(base12mStart.getUTCMonth() - 12);
-    const base10mEnd = new Date(nowDate);
-    base10mEnd.setUTCMonth(base10mEnd.getUTCMonth() - 10);
-    const base9mEnd = new Date(nowDate);
-    base9mEnd.setUTCMonth(base9mEnd.getUTCMonth() - 9);
+    const minus50d = new Date(now - 50 * 24 * 60 * 60 * 1000);
+    const minus12d = new Date(now - 12 * 24 * 60 * 60 * 1000);
+    const minus35d = new Date(now - 35 * 24 * 60 * 60 * 1000);
+    const minus4d = new Date(now - 4 * 24 * 60 * 60 * 1000);
     const minus45d = new Date(now - 45 * 24 * 60 * 60 * 1000);
     const curStart = new Date(now - 25 * 24 * 60 * 60 * 1000);
 
-    const s2BasePreferredRange = `${base12mStart.toISOString()}/${base10mEnd.toISOString()}`;
+    const s2BasePreferredRange = `${minus50d.toISOString()}/${minus12d.toISOString()}`;
     const s2CurRange = `${curStart.toISOString()}/${nowDate.toISOString()}`;
-    const s1BasePreferredRange = `${base12mStart.toISOString()}/${base9mEnd.toISOString()}`;
+    const s1PreEventRange = `${minus35d.toISOString()}/${minus4d.toISOString()}`;
     const s1CurRange = `${curStart.toISOString()}/${nowDate.toISOString()}`;
 
-    let [baseItems, curItems, s1BaseItems, s1CurItems] = await Promise.all([
-      searchPcSentinel2Scenes(bbox, s2BasePreferredRange, 28, false),
-      searchPcSentinel2Scenes(bbox, s2CurRange, 28, true),
-      searchPcSentinel1RtcScenes(bbox, s1BasePreferredRange, false),
-      searchPcSentinel1RtcScenes(bbox, s1CurRange, true),
-    ]);
+    let [baseItems, curItems, fallbackClearCurItems, s1CurItems, s1BaseItems, jrcItems] =
+      await Promise.all([
+        searchPcSentinel2Scenes(bbox, s2BasePreferredRange, 22, false),
+        searchPcSentinel2Scenes(bbox, s2CurRange, 48, true),
+        searchPcSentinel2Scenes(bbox, s2CurRange, 15, true),
+        searchPcSentinel1RtcScenes(bbox, s1CurRange, true),
+        searchPcSentinel1RtcScenes(bbox, s1PreEventRange, true),
+        searchPcJrcGswItems(bbox),
+      ]);
+
+    const s1CurDateStr = s1CurItems[0]?.datetime?.slice(0, 10) ?? '';
+    s1BaseItems = s1BaseItems.filter(
+      (item) => !s1CurDateStr || item.datetime.slice(0, 10) !== s1CurDateStr
+    );
 
     // Fallbacks within the -12m rolling baseline window and wider current window
     const fallbackFetches: Array<Promise<void>> = [];
     if (baseItems.length === 0) {
-      const full12mRange = `${base12mStart.toISOString()}/${minus45d.toISOString()}`;
+      const full12mRange = `${base12mStart.toISOString()}/${minus50d.toISOString()}`;
       fallbackFetches.push(
-        searchPcSentinel2Scenes(bbox, full12mRange, 45, false).then((items) => {
+        searchPcSentinel2Scenes(bbox, full12mRange, 35, false).then((items) => {
           baseItems = items;
         })
       );
@@ -1616,19 +1681,21 @@ async function startServer() {
         })
       );
     }
-    if (s1BaseItems.length === 0) {
-      const full12mS1Range = `${base12mStart.toISOString()}/${minus45d.toISOString()}`;
-      fallbackFetches.push(
-        searchPcSentinel1RtcScenes(bbox, full12mS1Range, false).then((items) => {
-          s1BaseItems = items;
-        })
-      );
-    }
     if (s1CurItems.length === 0) {
       const widerCurS1Range = `${minus45d.toISOString()}/${nowDate.toISOString()}`;
       fallbackFetches.push(
         searchPcSentinel1RtcScenes(bbox, widerCurS1Range, true).then((items) => {
           s1CurItems = items;
+        })
+      );
+    }
+    if (s1BaseItems.length === 0) {
+      const full12mS1Range = `${base12mStart.toISOString()}/${minus35d.toISOString()}`;
+      fallbackFetches.push(
+        searchPcSentinel1RtcScenes(bbox, full12mS1Range, true).then((items) => {
+          s1BaseItems = items.filter(
+            (item) => !s1CurDateStr || item.datetime.slice(0, 10) !== s1CurDateStr
+          );
         })
       );
     }
@@ -1640,19 +1707,31 @@ async function startServer() {
     const baseCloud =
       baseItems[0] !== undefined ? Number(baseItems[0].cloud.toFixed(1)) : null;
 
+    const latestCurDate = curItems[0]?.datetime ? curItems[0].datetime.slice(0, 10) : null;
+    const distinctFallbackItem =
+      fallbackClearCurItems.find(
+        (i) => i.datetime.slice(0, 10) !== latestCurDate
+      ) ?? fallbackClearCurItems[0];
+    const fallbackClearDate = distinctFallbackItem?.datetime
+      ? distinctFallbackItem.datetime.slice(0, 10)
+      : null;
+
     const payload: S2WaterScenesPayload = {
-      source: 'Copernicus Sentinel-2 L2A (MNDWI + QA SCL) & Sentinel-1 RTC (VV dB)',
-      baselineWindowLabel: 'Últimos 12 meses (-12m)',
+      source:
+        'Copernicus Sentinel-2 L2A (MNDWI + QA SCL), Sentinel-1 RTC (VV/VH) & JRC GSW (1984–2021)',
+      baselineWindowLabel: 'Pre-crecida (Nov/Dic 2026) + JRC permanente',
       baselineDate: baseDate,
       baselineCloudPct: baseCloud,
       baselineItems: baseItems,
       novemberDate: baseDate,
       novemberCloudPct: baseCloud,
       novemberItems: baseItems,
-      currentDate: curItems[0]?.datetime ? curItems[0].datetime.slice(0, 10) : null,
+      currentDate: latestCurDate,
       currentCloudPct:
         curItems[0] !== undefined ? Number(curItems[0].cloud.toFixed(1)) : null,
       currentItems: curItems,
+      fallbackClearDate,
+      fallbackClearCurItems,
       s1BaselineDate: s1BaseItems[0]?.datetime
         ? s1BaseItems[0].datetime.slice(0, 10)
         : null,
@@ -1661,6 +1740,8 @@ async function startServer() {
         ? s1CurItems[0].datetime.slice(0, 10)
         : null,
       s1CurrentItems: s1CurItems,
+      jrcSource: 'JRC Global Surface Water (1984–2021)',
+      jrcItems,
     };
 
     s2ScenesCache.set(cacheKey, {fetchedAt: now, payload});
@@ -1680,30 +1761,42 @@ async function startServer() {
       return;
     }
 
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 14000);
-    try {
-      const upstream = await fetch(upstreamUrl, {
-        signal: ctrl.signal,
-        headers: {'User-Agent': 'GEO-Lab-Paraguay-Monitor/1.0'},
-      });
-      if (!upstream.ok) {
-        res.status(upstream.status).send('Satellite tile unavailable');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 14000);
+      try {
+        const upstream = await fetch(upstreamUrl, {
+          signal: ctrl.signal,
+          headers: {'User-Agent': 'GEO-Lab-Paraguay-Monitor/1.0'},
+        });
+        if (!upstream.ok) {
+          if (upstream.status >= 500 && attempt === 0) {
+            await new Promise((r) => setTimeout(r, 350));
+            continue;
+          }
+          res.status(upstream.status).send('Satellite tile unavailable');
+          return;
+        }
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        if (satTileCache.size >= SAT_MAX_TILES) {
+          const oldestKey = satTileCache.keys().next().value;
+          if (oldestKey) satTileCache.delete(oldestKey);
+        }
+        satTileCache.set(cachePrefix, {fetchedAt: Date.now(), buf});
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.send(buf);
         return;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 350));
+          continue;
+        }
+        res.status(502).send('Upstream satellite tile error');
+        return;
+      } finally {
+        clearTimeout(timer);
       }
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      if (satTileCache.size >= SAT_MAX_TILES) {
-        const oldestKey = satTileCache.keys().next().value;
-        if (oldestKey) satTileCache.delete(oldestKey);
-      }
-      satTileCache.set(cachePrefix, {fetchedAt: Date.now(), buf});
-      res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(buf);
-    } catch {
-      res.status(502).send('Upstream satellite tile error');
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -1757,6 +1850,19 @@ async function startServer() {
     await proxyPlanetaryTile(`mndwi:${item}:${z}/${x}/${y}`, upstreamUrl, res);
   });
 
+  app.get('/api/geo/s2-visual/:z/:x/:y.png', async (req, res) => {
+    const params = validateTileParams(req);
+    if (!params) {
+      res.status(400).send('Invalid Sentinel-2 Visual tile request');
+      return;
+    }
+    const {z, x, y, item} = params;
+    const upstreamUrl = `https://planetarycomputer.microsoft.com/api/data/v1/item/tiles/WebMercatorQuad/${z}/${x}/${y}.png?collection=sentinel-2-l2a&item=${encodeURIComponent(
+      item
+    )}&assets=visual`;
+    await proxyPlanetaryTile(`s2vis:${item}:${z}/${x}/${y}`, upstreamUrl, res);
+  });
+
   app.get('/api/geo/s1-vv/:z/:x/:y.png', async (req, res) => {
     const params = validateTileParams(req);
     if (!params) {
@@ -1768,6 +1874,32 @@ async function startServer() {
       item
     )}&assets=vv&rescale=0,0.08`;
     await proxyPlanetaryTile(`s1vv:${item}:${z}/${x}/${y}`, upstreamUrl, res);
+  });
+
+  app.get('/api/geo/s1-vh/:z/:x/:y.png', async (req, res) => {
+    const params = validateTileParams(req);
+    if (!params) {
+      res.status(400).send('Invalid Sentinel-1 VH tile request');
+      return;
+    }
+    const {z, x, y, item} = params;
+    const upstreamUrl = `https://planetarycomputer.microsoft.com/api/data/v1/item/tiles/WebMercatorQuad/${z}/${x}/${y}.png?collection=sentinel-1-rtc&item=${encodeURIComponent(
+      item
+    )}&assets=vh&rescale=0,0.03`;
+    await proxyPlanetaryTile(`s1vh:${item}:${z}/${x}/${y}`, upstreamUrl, res);
+  });
+
+  app.get('/api/geo/jrc-occurrence/:z/:x/:y.png', async (req, res) => {
+    const params = validateTileParams(req);
+    if (!params) {
+      res.status(400).send('Invalid JRC GSW occurrence tile request');
+      return;
+    }
+    const {z, x, y, item} = params;
+    const upstreamUrl = `https://planetarycomputer.microsoft.com/api/data/v1/item/tiles/WebMercatorQuad/${z}/${x}/${y}.png?collection=jrc-gsw&item=${encodeURIComponent(
+      item
+    )}&assets=occurrence&rescale=0,100`;
+    await proxyPlanetaryTile(`jrcocc:${item}:${z}/${x}/${y}`, upstreamUrl, res);
   });
 
   // Real building footprints (OpenStreetMap via Overpass) for Paraguay districts
