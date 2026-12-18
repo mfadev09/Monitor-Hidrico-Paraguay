@@ -10,18 +10,20 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  Compass,
   Download,
   Droplets,
+  Info,
   Layers,
   LocateFixed,
   Shield,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   TrendingUp,
   Upload,
   X,
 } from 'lucide-react';
+import {ToggleSwitch} from './ToggleSwitch';
 import {
   ASUNCION_LANDMARKS,
   AsuncionLandmark,
@@ -885,7 +887,6 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
   );
   const [showSatelliteWater, setShowSatelliteWater] = useState<boolean>(true);
   const [showSheltersOverlay, setShowSheltersOverlay] = useState<boolean>(true);
-  const [showSarBackdrop, setShowSarBackdrop] = useState<boolean>(true);
   const [satWaterMode, setSatWaterMode] =
     useState<SatelliteWaterViewMode>('both');
   const [localSensorMode, setLocalSensorMode] =
@@ -990,6 +991,11 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
   const [openMapMenu, setOpenMapMenu] = useState<
     'basemap' | 'layers' | 'satellite' | null
   >(null);
+  const [rightPanelTab, setRightPanelTab] = useState<
+    'inspector' | 'profile' | 'field'
+  >('inspector');
+  const [showStripTechDetails, setShowStripTechDetails] =
+    useState<boolean>(false);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1832,7 +1838,6 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
         s1BaseItems: s2Scenes?.s1BaselineItems ?? [],
         s1CurItems: s2Scenes?.s1CurrentItems ?? [],
         jrcItems: s2Scenes?.jrcItems ?? [],
-        showSarBackdrop: satSensorMode !== 's2-mndwi' && showSarBackdrop,
         spatialMask: sentinelSpatialMask,
       },
       {
@@ -2110,7 +2115,6 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       s1BaseItems: s2Scenes?.s1BaselineItems ?? [],
       s1CurItems: s2Scenes?.s1CurrentItems ?? [],
       jrcItems: s2Scenes?.jrcItems ?? [],
-      showSarBackdrop: satSensorMode !== 's2-mndwi' && showSarBackdrop,
       spatialMask: sentinelSpatialMask,
     });
   }, [
@@ -2119,7 +2123,6 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     satSensorMode,
     activeS2Index,
     activeS1Method,
-    showSarBackdrop,
     activeMndwiThreshold,
     activeSarDbThreshold,
     activeSdwiThreshold,
@@ -3273,7 +3276,10 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
   const activeLayerCount =
     Number(showSatelliteWater) +
     Number(useConnectedBfs) +
+    Number(useRiverSlope) +
     Number(showHandOverlay) +
+    Number(isForecastLayerActive) +
+    Number(showCoastalDefenses && activeDistrictDefenses.length > 0) +
     Number(highlightSafeZones) +
     Number(showPolysOverlay) +
     Number(shelters.length > 0 && showSheltersOverlay);
@@ -3297,50 +3303,38 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
         : 'OSM Vial';
 
   return (
-    <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl overflow-hidden transition-colors">
-      {/* Map Header & Primary View Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/90">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-            {isGaul
-              ? `Mapa de Riesgos · ${district.name} (${district.department})${radiusKm > 0 ? ` + ${radiusKm.toFixed(1)} km` : ''}`
-              : `Mapa de Riesgos · Radio ${radiusKm.toFixed(1)} km`}
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-            {boundarySourceLabel} · Haz clic en el mapa para inspeccionar cota e índice IRI
-          </p>
-        </div>
-
-        <div className="flex items-center gap-1 p-1 bg-slate-200/75 dark:bg-slate-800 rounded-lg shrink-0">
-          {(
-            [
-              {id: 'flood-risk', label: 'Riesgo IRI'},
-              {id: 'hypsometric', label: 'Elevación'},
-              {id: 'classes', label: '5 Pisos'},
-            ] as const
-          ).map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              onClick={() => setRenderMode(mode.id)}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                renderMode === mode.id
-                  ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {mode.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Compact Map Controls Toolbar with Organized Dropdown Menus */}
+    <div className="border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-slate-900 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] dark:shadow-none overflow-hidden transition-colors">
+      {/* Unified Compact Map Toolbar (View mode + Dropdown Menus + Fit action) */}
       <div
         ref={toolbarRef}
-        className="relative flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs"
+        className="relative flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/90 dark:border-slate-800/90 bg-slate-50/80 dark:bg-slate-900/90 text-xs"
       >
         <div className="flex flex-wrap items-center gap-2">
+          {/* Segmented Render Mode Switcher */}
+          <div className="flex items-center gap-0.5 p-0.5 bg-slate-200/80 dark:bg-slate-800 rounded-md shrink-0">
+            {(
+              [
+                {id: 'flood-risk', label: 'Riesgo IRI'},
+                {id: 'hypsometric', label: 'Elevación'},
+                {id: 'classes', label: '5 Pisos'},
+              ] as const
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => setRenderMode(mode.id)}
+                className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  renderMode === mode.id
+                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+
+          <span className="hidden sm:inline-block h-5 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
           {/* Dropdown 1: Mapa Base & Opacidad SRTM */}
           <div className="relative">
             <button
@@ -3371,7 +3365,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
             </button>
 
             {openMapMenu === 'basemap' && (
-              <div className="absolute left-0 top-full mt-1.5 z-[1100] w-72 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-3 space-y-3">
+              <div className="ui-popover-in origin-top-left absolute left-0 top-full mt-1.5 z-[1100] w-72 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-lg shadow-slate-950/10 dark:shadow-black/40 p-3 space-y-3">
                 <div>
                   <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
                     Capa cartográfica base
@@ -3450,127 +3444,160 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
             </button>
 
             {openMapMenu === 'layers' && (
-              <div className="absolute left-0 top-full mt-1.5 z-[1100] w-72 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-3 space-y-2.5">
-                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              <div className="ui-popover-in origin-top-left absolute left-0 top-full mt-1.5 z-[1100] w-76 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-lg shadow-slate-950/10 dark:shadow-black/40 p-3 space-y-1">
+                <div className="px-2 pb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                   Capas visibles en el mapa
                 </div>
 
-                <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer text-xs text-slate-700 dark:text-slate-200">
+                <div
+                  onClick={() => setShowSatelliteWater((v) => !v)}
+                  className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 cursor-pointer text-xs text-slate-700 dark:text-slate-200 transition-colors"
+                >
                   <span>Agua Satelital (Sentinel)</span>
-                  <input
-                    type="checkbox"
+                  <ToggleSwitch
                     checked={showSatelliteWater}
-                    onChange={(e) => setShowSatelliteWater(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 accent-sky-600"
+                    onChange={setShowSatelliteWater}
+                    accent="sky"
+                    ariaLabel="Agua Satelital Sentinel"
                   />
-                </label>
+                </div>
 
-                <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer text-xs text-slate-700 dark:text-slate-200">
+                <div
+                  onClick={() => setUseConnectedBfs((v) => !v)}
+                  className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 cursor-pointer text-xs text-slate-700 dark:text-slate-200 transition-colors"
+                >
                   <span>Conectividad hidráulica (BFS DEM)</span>
-                  <input
-                    type="checkbox"
+                  <ToggleSwitch
                     checked={useConnectedBfs}
-                    onChange={(e) => setUseConnectedBfs(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 accent-sky-600"
+                    onChange={setUseConnectedBfs}
+                    accent="sky"
+                    ariaLabel="Conectividad hidráulica BFS DEM"
                   />
-                </label>
+                </div>
 
-                <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer text-xs text-slate-700 dark:text-slate-200">
+                <div
+                  onClick={() => setUseRiverSlope((v) => !v)}
+                  className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 cursor-pointer text-xs text-slate-700 dark:text-slate-200 transition-colors"
+                >
                   <span>Pendiente fluvial interpolada</span>
-                  <input
-                    type="checkbox"
+                  <ToggleSwitch
                     checked={useRiverSlope}
-                    onChange={(e) => setUseRiverSlope(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 accent-sky-600"
+                    onChange={setUseRiverSlope}
+                    accent="sky"
+                    ariaLabel="Pendiente fluvial interpolada"
                   />
-                </label>
+                </div>
 
-                <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md hover:bg-fuchsia-50/70 dark:hover:bg-fuchsia-950/30 cursor-pointer text-xs text-slate-700 dark:text-slate-200">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-[#c026d3] border border-fuchsia-950 inline-block" />
+                <div
+                  onClick={() => setShowHandOverlay((v) => !v)}
+                  className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-lg hover:bg-fuchsia-50/70 dark:hover:bg-fuchsia-950/30 cursor-pointer text-xs text-slate-700 dark:text-slate-200 transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-[#c026d3] border border-fuchsia-950 inline-block shrink-0" />
                     Corredores pluviales (HAND ≤ 2.5 m)
                   </span>
-                  <input
-                    type="checkbox"
+                  <ToggleSwitch
                     checked={showHandOverlay}
-                    onChange={(e) => setShowHandOverlay(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 accent-fuchsia-600"
+                    onChange={setShowHandOverlay}
+                    accent="fuchsia"
+                    ariaLabel="Corredores pluviales HAND"
                   />
-                </label>
+                </div>
 
                 {forecastProjection.available && (
-                  <label
-                    className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md hover:bg-orange-50/70 dark:hover:bg-orange-950/30 cursor-pointer text-xs text-slate-700 dark:text-slate-200"
+                  <div
+                    onClick={() => {
+                      if (forecastProjection.deltaM > 0.01) {
+                        setUseForecastScenario((v) => !v);
+                      }
+                    }}
+                    className={`flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-200 transition-colors ${
+                      forecastProjection.deltaM > 0.01
+                        ? 'hover:bg-orange-50/70 dark:hover:bg-orange-950/30 cursor-pointer'
+                        : 'opacity-60 cursor-not-allowed'
+                    }`}
                     title={`${forecastProjection.sourceLabel} · ${forecastProjection.formulaNote}${
                       forecastProjection.deltaMaxM != null && forecastProjection.deltaMaxM > forecastProjection.deltaM
                         ? ` · Rango máx. ensamble: +${forecastProjection.deltaMaxM.toFixed(2)} m`
                         : ''
                     }`}
                   >
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-[#f97316] border border-[#c2410c] inline-block" />
+                    <span className="inline-flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-[#f97316] border border-[#c2410c] inline-block shrink-0" />
                       {forecastProjection.deltaM > 0.01
                         ? `Proyección 14d (+${forecastProjection.deltaM.toFixed(2)} m)`
                         : `Proyección 14d (sin alza)`}
                     </span>
-                    <input
-                      type="checkbox"
+                    <ToggleSwitch
                       checked={useForecastScenario}
                       disabled={forecastProjection.deltaM <= 0.01}
-                      onChange={(e) => setUseForecastScenario(e.target.checked)}
-                      className="rounded border-slate-300 dark:border-slate-600 accent-orange-500 disabled:opacity-40"
+                      onChange={setUseForecastScenario}
+                      accent="orange"
+                      ariaLabel="Proyección 14 días"
                     />
-                  </label>
+                  </div>
                 )}
 
                 {activeDistrictDefenses.length > 0 && (
-                  <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md hover:bg-amber-50/70 dark:hover:bg-amber-950/30 cursor-pointer text-xs text-slate-700 dark:text-slate-200">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Shield className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
+                  <div
+                    onClick={() => setShowCoastalDefenses((v) => !v)}
+                    className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-lg hover:bg-amber-50/70 dark:hover:bg-amber-950/30 cursor-pointer text-xs text-slate-700 dark:text-slate-200 transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Shield className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-hidden="true" />
                       Defensas costeras OSM ({activeDistrictDefenses.length})
                     </span>
-                    <input
-                      type="checkbox"
+                    <ToggleSwitch
                       checked={showCoastalDefenses}
-                      onChange={(e) => setShowCoastalDefenses(e.target.checked)}
-                      className="rounded border-slate-300 dark:border-slate-600 accent-amber-500"
+                      onChange={setShowCoastalDefenses}
+                      accent="amber"
+                      ariaLabel="Defensas costeras OSM"
                     />
-                  </label>
+                  </div>
                 )}
 
-                <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer text-xs text-slate-700 dark:text-slate-200">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-[#00c896] border border-emerald-900 inline-block" />
+                <div
+                  onClick={() => setHighlightSafeZones((v) => !v)}
+                  className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 cursor-pointer text-xs text-slate-700 dark:text-slate-200 transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-[#00c896] border border-emerald-900 inline-block shrink-0" />
                     Zonas Seguras (Riesgo Bajo)
                   </span>
-                  <input
-                    type="checkbox"
+                  <ToggleSwitch
                     checked={highlightSafeZones}
-                    onChange={(e) => setHighlightSafeZones(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 accent-emerald-600"
+                    onChange={setHighlightSafeZones}
+                    accent="emerald"
+                    ariaLabel="Zonas Seguras Riesgo Bajo"
                   />
-                </label>
+                </div>
 
-                <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer text-xs text-slate-700 dark:text-slate-200">
+                <div
+                  onClick={() => setShowPolysOverlay((v) => !v)}
+                  className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 cursor-pointer text-xs text-slate-700 dark:text-slate-200 transition-colors"
+                >
                   <span>Viviendas Base 2026</span>
-                  <input
-                    type="checkbox"
+                  <ToggleSwitch
                     checked={showPolysOverlay}
-                    onChange={(e) => setShowPolysOverlay(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 accent-sky-600"
+                    onChange={setShowPolysOverlay}
+                    accent="sky"
+                    ariaLabel="Viviendas Base 2026"
                   />
-                </label>
+                </div>
 
                 {shelters.length > 0 && (
-                  <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer text-xs text-slate-700 dark:text-slate-200">
+                  <div
+                    onClick={() => setShowSheltersOverlay((v) => !v)}
+                    className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 cursor-pointer text-xs text-slate-700 dark:text-slate-200 transition-colors"
+                  >
                     <span>Refugios ({shelters.length})</span>
-                    <input
-                      type="checkbox"
+                    <ToggleSwitch
                       checked={showSheltersOverlay}
-                      onChange={(e) => setShowSheltersOverlay(e.target.checked)}
-                      className="rounded border-slate-300 dark:border-slate-600 accent-emerald-600"
+                      onChange={setShowSheltersOverlay}
+                      accent="emerald"
+                      ariaLabel="Refugios"
                     />
-                  </label>
+                  </div>
                 )}
 
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
@@ -3672,7 +3699,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
               </button>
 
               {openMapMenu === 'satellite' && (
-                <div className="absolute left-0 sm:left-auto sm:right-0 lg:left-0 lg:right-auto top-full mt-1.5 z-[1100] w-[320px] sm:w-[360px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-3.5 space-y-3 text-xs">
+                <div className="ui-popover-in origin-top-left absolute left-0 sm:left-auto sm:right-0 lg:left-0 lg:right-auto top-full mt-1.5 z-[1100] w-[320px] sm:w-[360px] rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-lg shadow-slate-950/10 dark:shadow-black/40 p-3.5 space-y-3 text-xs">
                   <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
                     <span className="font-semibold text-slate-900 dark:text-slate-100">
                       Calibración Satelital (Copernicus)
@@ -3824,19 +3851,6 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                       ))}
                     </div>
                   </div>
-
-                  {/* SAR backdrop toggle */}
-                  {satSensorMode !== 's2-mndwi' && (
-                    <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 cursor-pointer text-[11px] text-slate-700 dark:text-slate-200">
-                      <span>Fondo radar SAR (escala de grises)</span>
-                      <input
-                        type="checkbox"
-                        checked={showSarBackdrop}
-                        onChange={(e) => setShowSarBackdrop(e.target.checked)}
-                        className="rounded border-slate-300 accent-sky-600"
-                      />
-                    </label>
-                  )}
 
                   {/* Threshold sliders */}
                   <div className="space-y-2.5 pt-1 border-t border-slate-200 dark:border-slate-800">
@@ -4072,7 +4086,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                         title={hydroProfile.presetRationale}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-medium cursor-pointer shrink-0"
                       >
-                        <Sparkles className="w-3 h-3" aria-hidden="true" />
+                        <Compass className="w-3 h-3" aria-hidden="true" />
                         Aplicar preset
                       </button>
                     </div>
@@ -4241,12 +4255,12 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
         const srtmReady = useBfsMetrics || floodSurfaceStats.realDemReady;
 
         return (
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50">
+          <div className="px-4 py-3 border-b border-slate-200/90 dark:border-slate-800/90 bg-slate-50/60 dark:bg-slate-900/50">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                <div className="text-xs font-semibold tracking-tight text-slate-900 dark:text-slate-100">
                   Superficie inundable{' '}
-                  {hasCombinedUnion ? 'combinada' : ''} · {district.name} + Buffer 5 km
+                  {hasCombinedUnion ? 'combinada' : ''} · {district.name} + 5 km
                 </div>
                 {forecastProjection.available && (
                   <button
@@ -4258,11 +4272,11 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                         ? ` · Tope máx. ensamble: +${forecastProjection.deltaMaxM.toFixed(2)} m`
                         : ''
                     }. No sustituye modelo hidrodinámico 2D oficial.`}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
                       forecastProjection.deltaM <= 0.01
                         ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 cursor-not-allowed'
                         : useForecastScenario
-                          ? 'bg-orange-600 text-white border-orange-700 cursor-pointer hover:bg-orange-700'
+                          ? 'bg-orange-600 text-white border-orange-700 cursor-pointer hover:bg-orange-700 shadow-xs'
                           : 'bg-white dark:bg-slate-900 text-orange-700 dark:text-orange-300 border-orange-300 dark:border-orange-700 hover:bg-orange-50 dark:hover:bg-orange-950/50 cursor-pointer'
                     }`}
                   >
@@ -4270,115 +4284,153 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                     {forecastProjection.deltaM <= 0.01
                       ? `Proyección 14d: sin alza (${forecastProjection.pctChange >= 0 ? '+' : ''}${forecastProjection.pctChange.toFixed(0)}%)`
                       : useForecastScenario
-                        ? `Capa proyección 14d activa (+${forecastProjection.deltaM.toFixed(2)} m${
+                        ? `Proyección 14d activa (+${forecastProjection.deltaM.toFixed(2)} m${
                             forecastProjection.peakDate ? ` · ${forecastProjection.peakDate}` : ''
                           })`
-                        : `Ver crecida proyectada 14d (+${forecastProjection.deltaM.toFixed(2)} m${
+                        : `Proyectar 14d (+${forecastProjection.deltaM.toFixed(2)} m${
                             forecastProjection.peakDate ? ` · ${forecastProjection.peakDate}` : ''
                           })`}
                   </button>
                 )}
               </div>
-              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                {hasCombinedUnion
-                  ? `Unión ${sensorShortLabel} ∪ ${customDemMeta ? 'DEM propio' : 'DEM GLO-30'} BFS (cota actual ${bfsTargetWaterM.toFixed(2)} m${
-                      isForecastLayerActive ? ` · proy. ${projectedBfsTargetWaterM.toFixed(2)} m` : ''
-                    })`
-                  : srtmReady
-                    ? useBfsMetrics
-                      ? `${customDemMeta ? 'DEM propio' : 'DEM GLO-30'} BFS (cota ${bfsTargetWaterM.toFixed(2)} m${
-                          isForecastLayerActive ? ` · proy. ${projectedBfsTargetWaterM.toFixed(2)} m` : ''
-                        }) · ${bfsFloodResult.isolatedTotalKm2.toFixed(2)} km² aisladas excluidas`
-                      : `DEM ${floodSurfaceStats.normalRiverLevelM.toFixed(1)}–${floodSurfaceStats.floodThresholdM.toFixed(1)} m s.n.m.`
-                    : 'Cargando Copernicus DEM GLO-30...'}
-              </div>
+
+              <button
+                type="button"
+                aria-expanded={showStripTechDetails}
+                onClick={() => setShowStripTechDetails((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer"
+              >
+                <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{showStripTechDetails ? 'Ocultar detalles' : 'Detalles técnicos'}</span>
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="border border-cyan-300 dark:border-cyan-800 bg-white dark:bg-slate-950/70 rounded-lg px-3.5 py-2.5">
+            {showStripTechDetails && (
+              <div className="ui-fade-in mb-2.5 px-3 py-1.5 rounded-md bg-white dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono text-slate-600 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {hasCombinedUnion
+                    ? `Unión ${sensorShortLabel} ∪ ${customDemMeta ? 'DEM propio' : 'DEM GLO-30'} BFS (cota actual ${bfsTargetWaterM.toFixed(2)} m${
+                        isForecastLayerActive ? ` · proy. ${projectedBfsTargetWaterM.toFixed(2)} m` : ''
+                      })`
+                    : srtmReady
+                      ? useBfsMetrics
+                        ? `${customDemMeta ? 'DEM propio' : 'DEM GLO-30'} BFS (cota ${bfsTargetWaterM.toFixed(2)} m${
+                            isForecastLayerActive ? ` · proy. ${projectedBfsTargetWaterM.toFixed(2)} m` : ''
+                          }) · ${bfsFloodResult.isolatedTotalKm2.toFixed(2)} km² aisladas excluidas`
+                        : `DEM ${floodSurfaceStats.normalRiverLevelM.toFixed(1)}–${floodSurfaceStats.floodThresholdM.toFixed(1)} m s.n.m.`
+                      : 'Sincronizando Copernicus DEM GLO-30...'}
+                </span>
+                {hasCombinedUnion && (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Sat. total: {satTotKm2.toFixed(2)} km² · BFS total: {topoTotalKm2.toFixed(2)} km²
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/90 dark:divide-slate-800/90 border-t border-slate-200/90 dark:border-slate-800/90 -mx-4 -mb-3 bg-white dark:bg-slate-950/35">
+              <div className="px-4 py-3">
                 <div className="text-[11px] font-medium text-cyan-800 dark:text-cyan-300">
                   Dentro de {district.name}
                 </div>
                 {!hasSatNewFlood && !srtmReady ? (
-                  <div className="text-sm font-mono text-slate-500 dark:text-slate-400 mt-1">
-                    Cargando...
+                  <div className="mt-1.5 space-y-1.5">
+                    <span className="ui-skeleton h-6 w-28" />
+                    <span className="ui-skeleton h-3 w-20 block" />
                   </div>
                 ) : (
                   <>
-                    <div className="text-lg font-mono tabular-nums font-bold text-cyan-800 dark:text-cyan-300 mt-0.5">
-                      {mainDistrictKm2.toFixed(2)} km²
-                      <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 ml-2">
+                    <div className="flex items-baseline flex-wrap gap-x-2 mt-0.5">
+                      <span className="text-2xl font-mono tabular-nums font-bold tracking-tight text-cyan-800 dark:text-cyan-300">
+                        {mainDistrictKm2.toFixed(2)}
+                        <span className="text-xs font-medium text-cyan-700/80 dark:text-cyan-400/80 ml-1">
+                          km²
+                        </span>
+                      </span>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                         {mainDistrictPct.toFixed(1)}% · {Math.round(mainDistrictKm2 * 100).toLocaleString('es-PY')} ha
                       </span>
                     </div>
                     {isForecastLayerActive && (
-                      <div className="text-[10px] font-mono font-semibold text-orange-700 dark:text-orange-400 mt-0.5">
-                        +{projectedDeltaStats.deltaDistrictKm2.toFixed(2)} km² adicionales (proy. 14d · {projectedBfsTargetWaterM.toFixed(2)} m)
+                      <div className="text-[11px] font-mono tabular-nums font-semibold text-orange-700 dark:text-orange-400 mt-1">
+                        +{projectedDeltaStats.deltaDistrictKm2.toFixed(2)} km² proy. 14d
                       </div>
                     )}
-                    {hasCombinedUnion && (
+                    {showStripTechDetails && hasCombinedUnion && (
                       <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
-                        Sat.: {satDistKm2.toFixed(2)} · BFS {bfsTargetWaterM.toFixed(2)} m: {topoDistrictKm2.toFixed(2)} km²
+                        Sat.: {satDistKm2.toFixed(2)} · BFS: {topoDistrictKm2.toFixed(2)} km²
                       </div>
                     )}
                   </>
                 )}
               </div>
 
-              <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/70 rounded-lg px-3.5 py-2.5">
+              <div className="px-4 py-3">
                 <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
                   Buffer externo (5 km)
                 </div>
                 {!hasSatNewFlood && !srtmReady ? (
-                  <div className="text-sm font-mono text-slate-500 dark:text-slate-400 mt-1">
-                    Cargando...
+                  <div className="mt-1.5 space-y-1.5">
+                    <span className="ui-skeleton h-6 w-28" />
+                    <span className="ui-skeleton h-3 w-20 block" />
                   </div>
                 ) : (
                   <>
-                    <div className="text-lg font-mono tabular-nums font-bold text-amber-700 dark:text-amber-400 mt-0.5">
-                      {mainBuffer5kmKm2.toFixed(2)} km²
-                      <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 ml-2">
+                    <div className="flex items-baseline flex-wrap gap-x-2 mt-0.5">
+                      <span className="text-2xl font-mono tabular-nums font-bold tracking-tight text-amber-700 dark:text-amber-400">
+                        {mainBuffer5kmKm2.toFixed(2)}
+                        <span className="text-xs font-medium text-amber-700/80 dark:text-amber-400/80 ml-1">
+                          km²
+                        </span>
+                      </span>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                         {mainBufferPct.toFixed(1)}% · {Math.round(mainBuffer5kmKm2 * 100).toLocaleString('es-PY')} ha
                       </span>
                     </div>
                     {isForecastLayerActive && (
-                      <div className="text-[10px] font-mono font-semibold text-orange-700 dark:text-orange-400 mt-0.5">
-                        +{projectedDeltaStats.deltaBuffer5kmKm2.toFixed(2)} km² adicionales (proy. 14d)
+                      <div className="text-[11px] font-mono tabular-nums font-semibold text-orange-700 dark:text-orange-400 mt-1">
+                        +{projectedDeltaStats.deltaBuffer5kmKm2.toFixed(2)} km² proy. 14d
                       </div>
                     )}
-                    {hasCombinedUnion && (
+                    {showStripTechDetails && hasCombinedUnion && (
                       <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
-                        Sat.: {satBufKm2.toFixed(2)} · BFS {bfsTargetWaterM.toFixed(2)} m: {topoBuffer5kmKm2.toFixed(2)} km²
+                        Sat.: {satBufKm2.toFixed(2)} · BFS: {topoBuffer5kmKm2.toFixed(2)} km²
                       </div>
                     )}
                   </>
                 )}
               </div>
 
-              <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/70 rounded-lg px-3.5 py-2.5">
+              <div className="px-4 py-3">
                 <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
                   Total área analizada
                 </div>
                 {!hasSatNewFlood && !srtmReady ? (
-                  <div className="text-sm font-mono text-slate-500 dark:text-slate-400 mt-1">
-                    Cargando...
+                  <div className="mt-1.5 space-y-1.5">
+                    <span className="ui-skeleton h-6 w-28" />
+                    <span className="ui-skeleton h-3 w-20 block" />
                   </div>
                 ) : (
                   <>
-                    <div className="text-lg font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100 mt-0.5">
-                      {mainTotalKm2.toFixed(2)} km²
-                      <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 ml-2">
+                    <div className="flex items-baseline flex-wrap gap-x-2 mt-0.5">
+                      <span className="text-2xl font-mono tabular-nums font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                        {mainTotalKm2.toFixed(2)}
+                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400 ml-1">
+                          km²
+                        </span>
+                      </span>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                         {mainTotalPct.toFixed(1)}% · {Math.round(mainTotalKm2 * 100).toLocaleString('es-PY')} ha
                       </span>
                     </div>
                     {isForecastLayerActive && (
-                      <div className="text-[10px] font-mono font-semibold text-orange-700 dark:text-orange-400 mt-0.5">
-                        +{projectedDeltaStats.deltaTotalKm2.toFixed(2)} km² adicionales (proy. 14d · +{forecastProjection.deltaM.toFixed(2)} m)
+                      <div className="text-[11px] font-mono tabular-nums font-semibold text-orange-700 dark:text-orange-400 mt-1">
+                        +{projectedDeltaStats.deltaTotalKm2.toFixed(2)} km² proy. 14d · +{forecastProjection.deltaM.toFixed(2)} m
                       </div>
                     )}
-                    {hasCombinedUnion && (
+                    {showStripTechDetails && hasCombinedUnion && (
                       <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
-                        Sat.: {satTotKm2.toFixed(2)} · BFS {bfsTargetWaterM.toFixed(2)} m: {topoTotalKm2.toFixed(2)} km²
+                        Sat.: {satTotKm2.toFixed(2)} · BFS: {topoTotalKm2.toFixed(2)} km²
                       </div>
                     )}
                   </>
@@ -4764,561 +4816,693 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
           </div>
         </div>
 
-        {/* Right: Click Inspector Readout + District Context + Cross Section */}
-        <div className="xl:col-span-5 p-4 flex flex-col justify-between gap-4">
-          <div className="border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 bg-slate-50/80 dark:bg-slate-800/40 space-y-3">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {activePoint.label}
-              </span>
-              <span className="font-mono text-slate-500 dark:text-slate-400 shrink-0">
-                {activePoint.lat.toFixed(4)}, {activePoint.lon.toFixed(4)}
-              </span>
-            </div>
-
-            {isGaul && (
-              <div className="text-[11px] font-medium text-sky-800 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 rounded-md px-2.5 py-1">
-                {activeInspection.inDistrict
-                  ? `Dentro de ${district.name} (${district.department})`
-                  : activeInspection.distFromDistrictKm <= radiusKm
-                    ? `Buffer ${radiusKm.toFixed(1)} km (~${activeInspection.distFromDistrictKm.toFixed(2)} km fuera del límite)`
-                    : 'Fuera del límite del distrito'}
-              </div>
-            )}
-
-            <div className="grid grid-cols-3 gap-2.5 pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Altitud {activeInspection.isRealDem ? 'SRTM' : 'Ref.'}
-                </div>
-                <div className="text-lg font-mono font-bold text-slate-900 dark:text-white mt-0.5">
-                  {activeInspection.elev.toFixed(1)}
-                  <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 ml-1">
-                    m
-                  </span>
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Sobre cota
-                </div>
-                <div className="text-lg font-mono font-bold text-slate-900 dark:text-white mt-0.5">
-                  {activeInspection.risk.heightAboveRiverM >= 0 ? '+' : ''}
-                  {activeInspection.risk.heightAboveRiverM.toFixed(1)}
-                  <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 ml-1">
-                    m
-                  </span>
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Índice IRI
-                </div>
-                <div
-                  className="text-lg font-mono font-bold mt-0.5"
-                  style={{color: activeInspection.risk.color}}
-                >
-                  {activeInspection.risk.iriScore}
-                  <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 ml-0.5">
-                    /100
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-2.5 py-2">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Nivel de riesgo
-                </div>
-                <div
-                  className="font-semibold mt-0.5 flex items-center gap-1.5"
-                  style={{color: activeInspection.risk.color}}
-                >
-                  <span
-                    className="w-2 h-2 rounded-xs inline-block shrink-0"
-                    style={{backgroundColor: activeInspection.risk.color}}
-                    aria-hidden="true"
-                  />
-                  Riesgo {activeInspection.risk.level}
-                </div>
-              </div>
-
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-2.5 py-2">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Exposición local (INE)
-                </div>
-                <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                  {activeInspection.nearbyAtRiskUnits > 0
-                    ? `~${activeInspection.estimatedPopAtRisk.toLocaleString('es-PY')} hab. (${activeInspection.nearbyAtRiskUnits} viv.)`
-                    : '0 hab. en riesgo'}
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3 py-2 text-xs text-slate-700 dark:text-slate-300 leading-relaxed space-y-1">
-              <div>
-                <span className="font-semibold text-slate-900 dark:text-slate-100">
-                  Dato del sitio:{' '}
-                </span>
-                {activeInspection.fact}
-              </div>
-              {useConnectedBfs && activeInspection.bfsCell && (
-                <div className="space-y-0.5 text-[11px] font-mono text-sky-700 dark:text-sky-400">
-                  <div>
-                    {activeInspection.bfsCell.isIsolatedDepression
-                      ? 'Conectividad BFS: Depresión aislada (sin conexión hidráulica superficial)'
-                      : activeInspection.bfsCell.connected
-                        ? activeInspection.bfsCell.state === 1
-                          ? 'Conectividad BFS: Cauce fluvial principal'
-                          : `Conectividad BFS: Desborde conectado (lámina ~${activeInspection.bfsCell.depthM.toFixed(1)} m a cota ${activeInspection.bfsCell.localTargetM.toFixed(2)} m)`
-                        : `Conectividad BFS: Terreno alto fuera de lámina actual (${activeInspection.bfsCell.localTargetM.toFixed(2)} m)`}
-                  </div>
-                  {isForecastLayerActive && activeInspection.inProjectedExpansion && activeInspection.projBfsCell && (
-                    <div className="font-semibold text-orange-700 dark:text-orange-400">
-                      Proyección 14d ({forecastProjection.peakDate ?? 'pico'}): Zona de expansión adicional (lámina ~{activeInspection.projBfsCell.depthM.toFixed(1)} m a cota {projectedBfsTargetWaterM.toFixed(2)} m · +{forecastProjection.deltaM.toFixed(2)} m)
-                    </div>
-                  )}
-                  {activeInspection.bfsCell.handM !== null && (
-                    <div
-                      className={
-                        activeInspection.bfsCell.handM <= 2.5
-                          ? 'text-amber-700 dark:text-amber-400'
-                          : 'text-slate-600 dark:text-slate-400'
-                      }
-                    >
-                      HAND pluvial: {activeInspection.bfsCell.handM.toFixed(1)} m s/drenaje
-                      {activeInspection.bfsCell.handM <= 2.5
-                        ? ' · zona sensible a raudales'
-                        : ''}
-                      {hydroProfile.isPluvialFocus
-                        ? ` (${bfsFloodResult.pluvialHotspotPct}% del distrito <= 2.5 m)`
-                        : ''}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Field Validation Log (localStorage) */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3 py-2 space-y-2 text-[11px]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-slate-800 dark:text-slate-200">
-                  Validación de campo ({fieldPoints.length})
-                </span>
-                {fieldPoints.length > 0 && (
+        {/* Right: Tabbed Inspector + SRTM Profile + Field Validation */}
+        <div className="xl:col-span-5 flex flex-col bg-slate-50/40 dark:bg-slate-900/30">
+          {/* Clean Segmented Tabs */}
+          <div className="px-4 pt-3 pb-2.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/70 dark:bg-slate-900/60">
+            <div
+              role="tablist"
+              aria-label="Panel de inspección y perfil"
+              className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg"
+            >
+              {(
+                [
+                  {id: 'inspector', label: 'Inspector'},
+                  {id: 'profile', label: 'Perfil SRTM'},
+                  {
+                    id: 'field',
+                    label:
+                      fieldPoints.length > 0
+                        ? `Campo (${fieldPoints.length})`
+                        : 'Campo',
+                  },
+                ] as const
+              ).map((tab) => {
+                const active = rightPanelTab === tab.id;
+                return (
                   <button
+                    key={tab.id}
                     type="button"
-                    onClick={clearFieldValidationPoints}
-                    className="inline-flex items-center gap-1 text-[10px] text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 cursor-pointer"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setRightPanelTab(tab.id)}
+                    className={`px-2 py-1.5 rounded-md text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
                   >
-                    <Trash2 className="w-3 h-3" aria-hidden="true" />
-                    Limpiar
+                    {tab.label}
                   </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    addFieldValidationPoint(
-                      activePoint.lat,
-                      activePoint.lon,
-                      'inundado',
-                      activePoint.label
-                    )
-                  }
-                  className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer"
-                >
-                  <Check className="w-3 h-3" aria-hidden="true" />
-                  Marcar inundado
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    addFieldValidationPoint(
-                      activePoint.lat,
-                      activePoint.lon,
-                      'seco',
-                      activePoint.label
-                    )
-                  }
-                  className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded bg-slate-600 hover:bg-slate-700 text-white font-medium cursor-pointer"
-                >
-                  <X className="w-3 h-3" aria-hidden="true" />
-                  Marcar seco
-                </button>
-              </div>
-
-              {fieldPoints.length > 0 && (
-                <div className="space-y-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
-                  <div className="font-mono text-[10px] text-slate-700 dark:text-slate-300 flex flex-wrap gap-x-2.5 gap-y-0.5">
-                    <span>
-                      Acierto: <strong>{fieldValidationStats.accuracyPct}%</strong>
-                    </span>
-                    {fieldValidationStats.iouPct !== null && (
-                      <span>
-                        IoU: <strong>{fieldValidationStats.iouPct}%</strong>
-                      </span>
-                    )}
-                    <span>
-                      FP: <strong>{fieldValidationStats.fp}</strong>
-                    </span>
-                    <span>
-                      FN: <strong>{fieldValidationStats.fn}</strong>
-                    </span>
-                  </div>
-                  <div className="max-h-24 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                    {fieldPoints.slice(0, 6).map((fp) => (
-                      <div
-                        key={fp.id}
-                        className="flex items-center justify-between gap-2 py-0.5 text-[10px]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void triggerPointInspection(fp.lat, fp.lon, fp.label, true)
-                          }
-                          className="truncate text-left text-slate-700 dark:text-slate-300 hover:underline cursor-pointer"
-                        >
-                          <span
-                            className={`inline-block w-1.5 h-1.5 rounded-full mr-1.5 ${
-                              fp.status === 'inundado' ? 'bg-blue-600' : 'bg-slate-500'
-                            }`}
-                          />
-                          {fp.status === 'inundado' ? 'Inundado' : 'Seco'} · {fp.label}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeFieldValidationPoint(fp.id)}
-                          aria-label="Eliminar punto de validación"
-                          className="text-slate-400 hover:text-red-500 cursor-pointer shrink-0"
-                        >
-                          <X className="w-3 h-3" aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                );
+              })}
             </div>
           </div>
 
-          {district.id === 'asuncion' ? (
-            <div>
-              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Puntos críticos en Asunción
-              </div>
-              <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden max-h-44 overflow-y-auto">
-                {ASUNCION_LANDMARKS.map((lm) => {
-                  const isSelected =
-                    Math.abs(selectedPoint.lat - lm.lat) < 0.0005 &&
-                    Math.abs(selectedPoint.lon - lm.lon) < 0.0005;
-                  const lmRisk = computeFloodRiskIndex(
-                    lm.elevationM,
-                    2.0,
-                    riverBaselineM,
-                    {districtDatumM: district.riverBaselineM}
-                  );
-                  return (
-                    <button
-                      key={lm.id}
-                      type="button"
-                      onClick={() =>
-                        void triggerPointInspection(lm.lat, lm.lon, lm.name, true)
-                      }
-                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-950 dark:text-sky-200 font-medium'
-                          : 'bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                      }`}
+          <div className="p-4 flex-1 flex flex-col gap-4 overflow-y-auto">
+            {rightPanelTab === 'inspector' && (
+              <div className="ui-fade-in flex flex-col gap-3.5 flex-1">
+                <div className="border border-slate-200/90 dark:border-slate-800 rounded-xl p-4 bg-white dark:bg-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none space-y-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {activePoint.label}
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
+                        {activePoint.lat.toFixed(4)}, {activePoint.lon.toFixed(4)}
+                      </div>
+                    </div>
+                    <span
+                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold shrink-0"
+                      style={{color: activeInspection.risk.color}}
                     >
-                      <span className="truncate">{lm.name}</span>
-                      <span className="flex items-center gap-2 shrink-0 font-mono">
-                        <span
-                          className="text-[11px]"
-                          style={{color: lmRisk.color}}
-                        >
-                          {lmRisk.level}
+                      <span
+                        className="w-2 h-2 rounded-full inline-block shrink-0"
+                        style={{backgroundColor: activeInspection.risk.color}}
+                        aria-hidden="true"
+                      />
+                      {activeInspection.risk.level}
+                    </span>
+                  </div>
+
+                  {isGaul && (
+                    <div className="text-[11px] font-medium text-sky-800 dark:text-sky-300 bg-sky-50/80 dark:bg-sky-950/45 border border-sky-200/70 dark:border-sky-800/70 rounded-lg px-2.5 py-1.5">
+                      {activeInspection.inDistrict
+                        ? `Dentro de ${district.name} (${district.department})`
+                        : activeInspection.distFromDistrictKm <= radiusKm
+                          ? `Buffer ${radiusKm.toFixed(1)} km (~${activeInspection.distFromDistrictKm.toFixed(2)} km fuera del límite)`
+                          : 'Fuera del límite del distrito'}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 divide-x divide-slate-200/80 dark:divide-slate-800 py-2.5 border-y border-slate-200/80 dark:border-slate-800">
+                    <div className="pr-2">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Altitud {activeInspection.isRealDem ? 'SRTM' : 'Ref.'}
+                      </div>
+                      <div className="text-xl font-mono tabular-nums font-bold tracking-tight text-slate-900 dark:text-white mt-0.5">
+                        {activeInspection.elev.toFixed(1)}
+                        <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 ml-0.5">
+                          m
                         </span>
-                        <span className="text-slate-900 dark:text-slate-100">
-                          {lm.elevationM} m
+                      </div>
+                    </div>
+                    <div className="px-3">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Sobre cota
+                      </div>
+                      <div className="text-xl font-mono tabular-nums font-bold tracking-tight text-slate-900 dark:text-white mt-0.5">
+                        {activeInspection.risk.heightAboveRiverM >= 0 ? '+' : ''}
+                        {activeInspection.risk.heightAboveRiverM.toFixed(1)}
+                        <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 ml-0.5">
+                          m
                         </span>
+                      </div>
+                    </div>
+                    <div className="pl-3">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Índice IRI
+                      </div>
+                      <div
+                        className="text-xl font-mono tabular-nums font-bold tracking-tight mt-0.5"
+                        style={{color: activeInspection.risk.color}}
+                      >
+                        {activeInspection.risk.iriScore}
+                        <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 ml-0.5">
+                          /100
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Exposición local (INE)
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                      {activeInspection.nearbyAtRiskUnits > 0
+                        ? `~${activeInspection.estimatedPopAtRisk.toLocaleString('es-PY')} hab. (${activeInspection.nearbyAtRiskUnits} viv.)`
+                        : '0 hab. en riesgo'}
+                    </span>
+                  </div>
+
+                  <div className="bg-slate-50/80 dark:bg-slate-800/45 border border-slate-200/70 dark:border-slate-800 rounded-lg px-3 py-2.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed space-y-1.5">
+                    <div>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        Dato del sitio:{' '}
                       </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : (
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 bg-white dark:bg-slate-900 space-y-2 text-xs">
-              <div className="font-semibold text-slate-900 dark:text-slate-100">
-                Ficha Geográfica · {district.name} ({district.department})
-              </div>
-              <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                {district.summary}
-              </p>
-              <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] font-mono text-slate-700 dark:text-slate-300">
-                <div>Sistema: {district.riverSystem}</div>
-                <div className="text-right">
-                  Rango: {district.minElevM} – {district.maxElevM} m
+                      {activeInspection.fact}
+                    </div>
+                    {useConnectedBfs && activeInspection.bfsCell && (
+                      <div className="space-y-0.5 text-[11px] font-mono text-sky-700 dark:text-sky-400 pt-1 border-t border-slate-200/70 dark:border-slate-700/60">
+                        <div>
+                          {activeInspection.bfsCell.isIsolatedDepression
+                            ? 'BFS: Depresión aislada (sin conexión hidráulica)'
+                            : activeInspection.bfsCell.connected
+                              ? activeInspection.bfsCell.state === 1
+                                ? 'BFS: Cauce fluvial principal'
+                                : `BFS: Desborde conectado (~${activeInspection.bfsCell.depthM.toFixed(1)} m a ${activeInspection.bfsCell.localTargetM.toFixed(2)} m)`
+                              : `BFS: Terreno alto fuera de lámina (${activeInspection.bfsCell.localTargetM.toFixed(2)} m)`}
+                        </div>
+                        {isForecastLayerActive && activeInspection.inProjectedExpansion && activeInspection.projBfsCell && (
+                          <div className="font-semibold text-orange-700 dark:text-orange-400">
+                            Proyección 14d ({forecastProjection.peakDate ?? 'pico'}): expansión adicional (~{activeInspection.projBfsCell.depthM.toFixed(1)} m a {projectedBfsTargetWaterM.toFixed(2)} m)
+                          </div>
+                        )}
+                        {activeInspection.bfsCell.handM !== null && (
+                          <div
+                            className={
+                              activeInspection.bfsCell.handM <= 2.5
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-slate-600 dark:text-slate-400'
+                            }
+                          >
+                            HAND pluvial: {activeInspection.bfsCell.handM.toFixed(1)} m
+                            {activeInspection.bfsCell.handM <= 2.5
+                              ? ' · sensible a raudales'
+                              : ''}
+                            {hydroProfile.isPluvialFocus
+                              ? ` (${bfsFloodResult.pluvialHotspotPct}% ≤ 2.5 m)`
+                              : ''}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
+
+                {district.id === 'asuncion' ? (
+                  <div className="flex flex-col flex-1 min-h-0">
+                    <div className="flex items-center justify-between gap-2 mb-1.5 px-0.5">
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        Puntos críticos en Asunción
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        {ASUNCION_LANDMARKS.length} sitios
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-200/80 dark:divide-slate-800 border border-slate-200/90 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900 max-h-60 overflow-y-auto">
+                      {ASUNCION_LANDMARKS.map((lm) => {
+                        const isSelected =
+                          Math.abs(selectedPoint.lat - lm.lat) < 0.0005 &&
+                          Math.abs(selectedPoint.lon - lm.lon) < 0.0005;
+                        const lmRisk = computeFloodRiskIndex(
+                          lm.elevationM,
+                          2.0,
+                          riverBaselineM,
+                          {districtDatumM: district.riverBaselineM}
+                        );
+                        return (
+                          <button
+                            key={lm.id}
+                            type="button"
+                            onClick={() =>
+                              void triggerPointInspection(lm.lat, lm.lon, lm.name, true)
+                            }
+                            className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left text-xs transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-950 dark:text-sky-200 font-semibold'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            <span className="truncate">{lm.name}</span>
+                            <span className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
+                              <span
+                                className="text-[11px] font-medium"
+                                style={{color: lmRisk.color}}
+                              >
+                                {lmRisk.level}
+                              </span>
+                              <span className="text-slate-900 dark:text-slate-100">
+                                {lm.elevationM} m
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="border border-slate-200/90 dark:border-slate-800 rounded-xl p-4 bg-white dark:bg-slate-900 space-y-2.5 text-xs">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">
+                      Ficha Geográfica · {district.name} ({district.department})
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {district.summary}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-300">
+                      <div>Sistema: {district.riverSystem}</div>
+                      <div className="text-right">
+                        Rango: {district.minElevM} – {district.maxElevM} m
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            )}
 
-          <div className="relative border border-slate-200 dark:border-slate-800 rounded-lg p-3 bg-white dark:bg-slate-900">
-            <div className="flex items-center justify-between gap-2 mb-1.5">
-              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Perfil SRTM O→E (Umbral {floodCritElev.toFixed(0)} m)
-              </span>
-              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                ΔN: {profileLatOffsetKm >= 0 ? '+' : ''}
-                {profileLatOffsetKm.toFixed(1)} km
-              </span>
-            </div>
+            {rightPanelTab === 'profile' && (
+              <div className="ui-fade-in flex flex-col gap-3.5 flex-1">
+                <div className="relative border border-slate-200/90 dark:border-slate-800 rounded-xl p-4 bg-white dark:bg-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Perfil SRTM O→E
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Umbral crítico: <span className="font-mono font-semibold text-red-600 dark:text-red-400">{floodCritElev.toFixed(1)} m</span> · clic en la curva para inspeccionar
+                      </div>
+                    </div>
+                    <span className="text-xs font-mono tabular-nums font-semibold text-sky-700 dark:text-sky-400 shrink-0">
+                      ΔN {profileLatOffsetKm >= 0 ? '+' : ''}
+                      {profileLatOffsetKm.toFixed(1)} km
+                    </span>
+                  </div>
 
-            <div className="relative">
-              <svg
-                viewBox={`0 0 ${profileSvgWidth} ${profileSvgHeight}`}
-                className="w-full h-28 block cursor-crosshair"
-                aria-label="Perfil topográfico Oeste a Este (clic para inspeccionar)"
-                onClick={async (e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const svgX =
-                    ((e.clientX - rect.left) / rect.width) * profileSvgWidth;
-                  const minX = padX;
-                  const maxX = profileSvgWidth - 14;
-                  const ratio = Math.max(
-                    0,
-                    Math.min(1, (svgX - minX) / (maxX - minX))
-                  );
-                  const idxFloat = ratio * (crossSection.points.length - 1);
-                  const samplePt =
-                    crossSection.points[Math.round(idxFloat)] ??
-                    crossSection.points[0];
-                  if (!samplePt) return;
+                  <div className="relative pt-1">
+                    <svg
+                      viewBox={`0 0 ${profileSvgWidth} ${profileSvgHeight}`}
+                      className="w-full h-48 block cursor-crosshair"
+                      aria-label="Perfil topográfico Oeste a Este (clic para inspeccionar)"
+                      onClick={async (e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const svgX =
+                          ((e.clientX - rect.left) / rect.width) * profileSvgWidth;
+                        const minX = padX;
+                        const maxX = profileSvgWidth - 14;
+                        const ratio = Math.max(
+                          0,
+                          Math.min(1, (svgX - minX) / (maxX - minX))
+                        );
+                        const idxFloat = ratio * (crossSection.points.length - 1);
+                        const samplePt =
+                          crossSection.points[Math.round(idxFloat)] ??
+                          crossSection.points[0];
+                        if (!samplePt) return;
 
-                  setSelectedPoint({
-                    lat: samplePt.lat,
-                    lon: samplePt.lon,
-                    label: `Corte O→E (${samplePt.xKm >= 0 ? '+' : ''}${samplePt.xKm.toFixed(1)} km)`,
-                  });
-                  setClickPopupOpen(false);
+                        setSelectedPoint({
+                          lat: samplePt.lat,
+                          lon: samplePt.lon,
+                          label: `Corte O→E (${samplePt.xKm >= 0 ? '+' : ''}${samplePt.xKm.toFixed(1)} km)`,
+                        });
+                        setClickPopupOpen(false);
 
-                  const real = await sampleRealTerrariumElevation(
-                    samplePt.lat,
-                    samplePt.lon,
-                    12
-                  );
-                  if (real) {
-                    setClickedRealSrtm({
-                      lat: samplePt.lat,
-                      lon: samplePt.lon,
-                      elevM: real.elevM,
-                      slopeDeg: real.slopeDeg,
-                    });
-                  }
+                        const real = await sampleRealTerrariumElevation(
+                          samplePt.lat,
+                          samplePt.lon,
+                          12
+                        );
+                        if (real) {
+                          setClickedRealSrtm({
+                            lat: samplePt.lat,
+                            lon: samplePt.lon,
+                            elevM: real.elevM,
+                            slopeDeg: real.slopeDeg,
+                          });
+                        }
 
-                  const ptElev = real ? real.elevM : samplePt.elev;
-                  const yNorm =
-                    (ptElev - minElevAxis) /
-                    Math.max(1, maxElevAxis - minElevAxis);
-                  const svgY =
-                    profileSvgHeight -
-                    padBottom -
-                    Math.max(0, Math.min(1, yNorm)) *
-                      (profileSvgHeight - padTop - padBottom);
-                  setProfilePopupAnchor({
-                    leftPct:
-                      ((minX + ratio * (maxX - minX)) / profileSvgWidth) * 100,
-                    topPct: (svgY / profileSvgHeight) * 100,
-                  });
-                }}
-              >
-                {elevTicks.map((elevTick) => {
-                  const y =
-                    profileSvgHeight -
-                    padBottom -
-                    ((elevTick - minElevAxis) /
-                      Math.max(1, maxElevAxis - minElevAxis)) *
-                      (profileSvgHeight - padTop - padBottom);
-                  return (
-                    <g key={elevTick}>
+                        const ptElev = real ? real.elevM : samplePt.elev;
+                        const yNorm =
+                          (ptElev - minElevAxis) /
+                          Math.max(1, maxElevAxis - minElevAxis);
+                        const svgY =
+                          profileSvgHeight -
+                          padBottom -
+                          Math.max(0, Math.min(1, yNorm)) *
+                            (profileSvgHeight - padTop - padBottom);
+                        setProfilePopupAnchor({
+                          leftPct:
+                            ((minX + ratio * (maxX - minX)) / profileSvgWidth) * 100,
+                          topPct: (svgY / profileSvgHeight) * 100,
+                        });
+                      }}
+                    >
+                      {elevTicks.map((elevTick) => {
+                        const y =
+                          profileSvgHeight -
+                          padBottom -
+                          ((elevTick - minElevAxis) /
+                            Math.max(1, maxElevAxis - minElevAxis)) *
+                            (profileSvgHeight - padTop - padBottom);
+                        return (
+                          <g key={elevTick}>
+                            <line
+                              x1={padX}
+                              y1={y}
+                              x2={profileSvgWidth - 14}
+                              y2={y}
+                              className="stroke-slate-200 dark:stroke-slate-800"
+                              strokeWidth="1"
+                            />
+                            <text
+                              x={padX - 6}
+                              y={y + 3.5}
+                              textAnchor="end"
+                              className="fill-slate-400 dark:fill-slate-500 text-[10px] font-mono"
+                            >
+                              {elevTick}m
+                            </text>
+                          </g>
+                        );
+                      })}
+
                       <line
                         x1={padX}
-                        y1={y}
+                        y1={floodLineY}
                         x2={profileSvgWidth - 14}
-                        y2={y}
-                        className="stroke-slate-200 dark:stroke-slate-800"
-                        strokeWidth="1"
+                        y2={floodLineY}
+                        stroke="#dc2626"
+                        strokeWidth="1.2"
+                        strokeDasharray="4 3"
                       />
+
+                      <path d={profileAreaPath} fill="rgba(2, 132, 199, 0.16)" />
+                      <path
+                        d={profilePath}
+                        fill="none"
+                        stroke="#0ea5e9"
+                        strokeWidth="2.2"
+                      />
+
+                      {profilePopupAnchor && (
+                        <circle
+                          cx={(profilePopupAnchor.leftPct / 100) * profileSvgWidth}
+                          cy={(profilePopupAnchor.topPct / 100) * profileSvgHeight}
+                          r="4.5"
+                          fill="#0ea5e9"
+                          stroke="#ffffff"
+                          strokeWidth="1.5"
+                        />
+                      )}
+
                       <text
-                        x={padX - 6}
-                        y={y + 3.5}
-                        textAnchor="end"
-                        className="fill-slate-400 dark:fill-slate-500 text-[10px] font-mono"
+                        x={padX}
+                        y={profileSvgHeight - 6}
+                        className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono"
                       >
-                        {elevTick}m
+                        -{crossSection.halfSpan.toFixed(1)} km (O)
                       </text>
-                    </g>
-                  );
-                })}
-
-                <line
-                  x1={padX}
-                  y1={floodLineY}
-                  x2={profileSvgWidth - 14}
-                  y2={floodLineY}
-                  stroke="#dc2626"
-                  strokeWidth="1"
-                  strokeDasharray="4 3"
-                />
-
-                <path d={profileAreaPath} fill="rgba(2, 132, 199, 0.16)" />
-                <path
-                  d={profilePath}
-                  fill="none"
-                  stroke="#0ea5e9"
-                  strokeWidth="2.2"
-                />
-
-                {profilePopupAnchor && (
-                  <circle
-                    cx={(profilePopupAnchor.leftPct / 100) * profileSvgWidth}
-                    cy={(profilePopupAnchor.topPct / 100) * profileSvgHeight}
-                    r="4"
-                    fill="#0ea5e9"
-                    stroke="#ffffff"
-                    strokeWidth="1.5"
-                  />
-                )}
-
-                <text
-                  x={padX}
-                  y={profileSvgHeight - 6}
-                  className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono"
-                >
-                  -{crossSection.halfSpan.toFixed(1)} km (O)
-                </text>
-                <text
-                  x={profileSvgWidth - 14}
-                  y={profileSvgHeight - 6}
-                  textAnchor="end"
-                  className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono"
-                >
-                  +{crossSection.halfSpan.toFixed(1)} km (E)
-                </text>
-              </svg>
-
-              {profilePopupAnchor && (
-                <div
-                  role="dialog"
-                  aria-label="Detalle del punto en el perfil topográfico"
-                  style={{
-                    left: `${Math.max(16, Math.min(84, profilePopupAnchor.leftPct))}%`,
-                    top: `${Math.max(8, Math.min(92, profilePopupAnchor.topPct))}%`,
-                  }}
-                  className="absolute z-30 w-64 bg-white/98 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-300 dark:border-slate-700 shadow-xl rounded-lg p-2.5 text-[11px] -translate-x-1/2 -translate-y-[calc(100%+10px)]"
-                >
-                  <div className="flex items-start justify-between gap-2 pb-1.5 mb-1.5 border-b border-slate-200 dark:border-slate-800">
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {selectedPoint.label}
-                      </div>
-                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                        {selectedPoint.lat.toFixed(4)},{' '}
-                        {selectedPoint.lon.toFixed(4)}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setProfilePopupAnchor(null)}
-                      aria-label="Cerrar detalle de perfil"
-                      className="p-0.5 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-                    >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                  <div className="space-y-1 text-[10px]">
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-600 dark:text-slate-400">
-                        Altitud:
-                      </span>
-                      <strong className="font-mono text-slate-900 dark:text-slate-100">
-                        {clickedInspection.elev.toFixed(1)} m (
-                        {clickedInspection.slope.toFixed(1)}°)
-                      </strong>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-600 dark:text-slate-400">
-                        Crecida s/cota:
-                      </span>
-                      <strong className="font-mono text-sky-700 dark:text-sky-400">
-                        {clickedInspection.risk.heightAboveRiverM >= 0
-                          ? '+'
-                          : ''}
-                        {clickedInspection.risk.heightAboveRiverM.toFixed(1)} m
-                      </strong>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-600 dark:text-slate-400">
-                        Riesgo IRI:
-                      </span>
-                      <strong
-                        className="font-mono"
-                        style={{color: clickedInspection.risk.color}}
+                      <text
+                        x={profileSvgWidth - 14}
+                        y={profileSvgHeight - 6}
+                        textAnchor="end"
+                        className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono"
                       >
-                        {clickedInspection.risk.iriScore}/100 (
-                        {clickedInspection.risk.level})
+                        +{crossSection.halfSpan.toFixed(1)} km (E)
+                      </text>
+                    </svg>
+
+                    {profilePopupAnchor && (
+                      <div
+                        role="dialog"
+                        aria-label="Detalle del punto en el perfil topográfico"
+                        style={{
+                          left: `${Math.max(16, Math.min(84, profilePopupAnchor.leftPct))}%`,
+                          top: `${Math.max(8, Math.min(92, profilePopupAnchor.topPct))}%`,
+                        }}
+                        className="ui-popover-in absolute z-30 w-64 bg-white/98 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-700 shadow-xl rounded-xl p-3 text-[11px] -translate-x-1/2 -translate-y-[calc(100%+10px)]"
+                      >
+                        <div className="flex items-start justify-between gap-2 pb-1.5 mb-1.5 border-b border-slate-200 dark:border-slate-800">
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                              {selectedPoint.label}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                              {selectedPoint.lat.toFixed(4)},{' '}
+                              {selectedPoint.lon.toFixed(4)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setProfilePopupAnchor(null)}
+                            aria-label="Cerrar detalle de perfil"
+                            className="p-0.5 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                        <div className="space-y-1 text-[10px]">
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-600 dark:text-slate-400">
+                              Altitud:
+                            </span>
+                            <strong className="font-mono text-slate-900 dark:text-slate-100">
+                              {clickedInspection.elev.toFixed(1)} m (
+                              {clickedInspection.slope.toFixed(1)}°)
+                            </strong>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-600 dark:text-slate-400">
+                              Crecida s/cota:
+                            </span>
+                            <strong className="font-mono text-sky-700 dark:text-sky-400">
+                              {clickedInspection.risk.heightAboveRiverM >= 0
+                                ? '+'
+                                : ''}
+                              {clickedInspection.risk.heightAboveRiverM.toFixed(1)} m
+                            </strong>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-600 dark:text-slate-400">
+                              Riesgo IRI:
+                            </span>
+                            <strong
+                              className="font-mono"
+                              style={{color: clickedInspection.risk.color}}
+                            >
+                              {clickedInspection.risk.iriScore}/100 (
+                              {clickedInspection.risk.level})
+                            </strong>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-600 dark:text-slate-400">
+                              Cauce actual:
+                            </span>
+                            <strong className="font-mono text-slate-900 dark:text-slate-100">
+                              {liveHydro?.glofasDischargeM3s != null
+                                ? `${Math.round(liveHydro.glofasDischargeM3s).toLocaleString('es-PY')} m³/s`
+                                : 'Sincronizando...'}
+                            </strong>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-600 dark:text-slate-400">
+                              Población en riesgo:
+                            </span>
+                            <strong className="font-mono text-slate-900 dark:text-slate-100">
+                              {clickedInspection.nearbyAtRiskUnits > 0
+                                ? `~${clickedInspection.estimatedPopAtRisk.toLocaleString('es-PY')} hab.`
+                                : '0 hab. en riesgo'}
+                            </strong>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <label
+                        htmlFor="transect-slider"
+                        className="font-medium text-slate-700 dark:text-slate-300"
+                      >
+                        Desplazar corte Norte / Sur
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setProfileLatOffsetKm(0)}
+                        className="text-[11px] font-medium text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
+                      >
+                        Centrar
+                      </button>
+                    </div>
+                    <input
+                      id="transect-slider"
+                      type="range"
+                      min={(-maxNsOffsetKm).toFixed(1)}
+                      max={maxNsOffsetKm.toFixed(1)}
+                      step="0.3"
+                      value={profileLatOffsetKm}
+                      onChange={(e) =>
+                        setProfileLatOffsetKm(parseFloat(e.target.value))
+                      }
+                      className="w-full"
+                    />
+                    <div className="flex justify-between text-[10px] font-mono text-slate-400 dark:text-slate-500">
+                      <span>Sur (−{maxNsOffsetKm.toFixed(1)} km)</span>
+                      <span>Centro (0.0 km)</span>
+                      <span>Norte (+{maxNsOffsetKm.toFixed(1)} km)</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border border-slate-200/80 dark:border-slate-800 rounded-xl p-3.5 bg-white/80 dark:bg-slate-900/60 text-xs text-slate-600 dark:text-slate-400 space-y-1.5">
+                  <div className="font-semibold text-slate-800 dark:text-slate-200">
+                    Referencia rápida del transecto
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 font-mono tabular-nums text-[11px]">
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400">Cota base:</span>{' '}
+                      <strong className="text-slate-900 dark:text-slate-100">
+                        {riverBaselineM.toFixed(2)} m
                       </strong>
                     </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-600 dark:text-slate-400">
-                        Cauce actual:
-                      </span>
-                      <strong className="font-mono text-slate-900 dark:text-slate-100">
-                        {liveHydro?.glofasDischargeM3s != null
-                          ? `${Math.round(liveHydro.glofasDischargeM3s).toLocaleString('es-PY')} m³/s`
-                          : 'Sincronizando...'}
-                      </strong>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-600 dark:text-slate-400">
-                        Población en riesgo:
-                      </span>
-                      <strong className="font-mono text-slate-900 dark:text-slate-100">
-                        {clickedInspection.nearbyAtRiskUnits > 0
-                          ? `~${clickedInspection.estimatedPopAtRisk.toLocaleString('es-PY')} hab.`
-                          : '0 hab. en riesgo'}
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400">Umbral rojo:</span>{' '}
+                      <strong className="text-red-600 dark:text-red-400">
+                        {floodCritElev.toFixed(2)} m
                       </strong>
                     </div>
                   </div>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
-            <div className="mt-1 flex items-center gap-3">
-              <label
-                htmlFor="transect-slider"
-                className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
-              >
-                Desplazar corte N/S:
-              </label>
-              <input
-                id="transect-slider"
-                type="range"
-                min={(-maxNsOffsetKm).toFixed(1)}
-                max={maxNsOffsetKm.toFixed(1)}
-                step="0.3"
-                value={profileLatOffsetKm}
-                onChange={(e) =>
-                  setProfileLatOffsetKm(parseFloat(e.target.value))
-                }
-                className="w-full accent-sky-600 cursor-pointer"
-              />
-            </div>
+            {rightPanelTab === 'field' && (
+              <div className="ui-fade-in flex flex-col gap-3.5 flex-1">
+                <div className="border border-slate-200/90 dark:border-slate-800 rounded-xl p-4 bg-white dark:bg-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none space-y-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Validación de campo
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-[260px]">
+                        Punto activo: {activePoint.label}
+                      </div>
+                    </div>
+                    {fieldPoints.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={clearFieldValidationPoints}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        Limpiar
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addFieldValidationPoint(
+                          activePoint.lat,
+                          activePoint.lon,
+                          'inundado',
+                          activePoint.label
+                        )
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      Marcar inundado
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addFieldValidationPoint(
+                          activePoint.lat,
+                          activePoint.lon,
+                          'seco',
+                          activePoint.label
+                        )
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-700 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      Marcar seco
+                    </button>
+                  </div>
+
+                  {fieldPoints.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/30 px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
+                      <div className="font-medium text-slate-700 dark:text-slate-300">
+                        Sin puntos registrados todavía
+                      </div>
+                      <p className="text-[11px] leading-relaxed">
+                        Haz clic en cualquier ubicación del mapa y regístrala como inundada o seca para calcular acierto e índice IoU frente al modelo.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-4 divide-x divide-slate-200/80 dark:divide-slate-800 py-2 border-y border-slate-200/80 dark:border-slate-800 text-center">
+                        <div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            Acierto
+                          </div>
+                          <div className="text-sm font-mono tabular-nums font-bold text-slate-900 dark:text-white mt-0.5">
+                            {fieldValidationStats.accuracyPct}%
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            IoU
+                          </div>
+                          <div className="text-sm font-mono tabular-nums font-bold text-sky-700 dark:text-sky-400 mt-0.5">
+                            {fieldValidationStats.iouPct !== null
+                              ? `${fieldValidationStats.iouPct}%`
+                              : '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            FP
+                          </div>
+                          <div className="text-sm font-mono tabular-nums font-bold text-amber-700 dark:text-amber-400 mt-0.5">
+                            {fieldValidationStats.fp}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            FN
+                          </div>
+                          <div className="text-sm font-mono tabular-nums font-bold text-red-600 dark:text-red-400 mt-0.5">
+                            {fieldValidationStats.fn}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 -mx-1 px-1">
+                        {fieldPoints.map((fp) => (
+                          <div
+                            key={fp.id}
+                            className="flex items-center justify-between gap-2 py-2 text-xs"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void triggerPointInspection(fp.lat, fp.lon, fp.label, true)
+                              }
+                              className="flex items-center gap-2 min-w-0 text-left text-slate-700 dark:text-slate-300 hover:text-sky-700 dark:hover:text-sky-400 cursor-pointer"
+                            >
+                              <span
+                                className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                                  fp.status === 'inundado' ? 'bg-sky-600' : 'bg-slate-400'
+                                }`}
+                              />
+                              <span className="truncate">
+                                <span className="font-semibold">
+                                  {fp.status === 'inundado' ? 'Inundado' : 'Seco'}
+                                </span>{' '}
+                                · {fp.label}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeFieldValidationPoint(fp.id)}
+                              aria-label="Eliminar punto de validación"
+                              className="text-slate-400 hover:text-red-500 p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

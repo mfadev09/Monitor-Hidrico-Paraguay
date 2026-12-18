@@ -1,23 +1,34 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowUpRight,
+  Building2,
   Check,
   ChevronDown,
+  CloudRain,
+  Code2,
   Download,
   FileDown,
   FileText,
+  Home,
+  Map as MapIcon,
+  Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   RotateCcw,
   SlidersHorizontal,
   Sun,
   Waves,
+  X,
 } from 'lucide-react';
 import {AsuncionTopoCanvas, LiveMapSummary} from './components/AsuncionTopoCanvas';
 import {GeeCodeViewer} from './components/GeeCodeViewer';
 import {HydrologyLivePanel, LiveHydroSummary} from './components/HydrologyLivePanel';
 import {RainfallCrossingsPanel} from './components/RainfallCrossingsPanel';
 import {RefugiosPanel} from './components/RefugiosPanel';
+import {ToggleSwitch} from './components/ToggleSwitch';
 import {
   type ShelterBaselineMode,
   type ShelterRecord,
@@ -95,6 +106,8 @@ export default function App() {
   const [ineLoading, setIneLoading] = useState<boolean>(false);
   const [exportFeedback, setExportFeedback] = useState<'pdf' | 'txt' | 'csv' | null>(null);
   const [openExportMenu, setOpenExportMenu] = useState<boolean>(false);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
   const [openSidebarSections, setOpenSidebarSections] = useState<{
     district: boolean;
     hydro: boolean;
@@ -160,6 +173,15 @@ export default function App() {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [openExportMenu]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mobileNavOpen]);
 
   useEffect(() => {
     try {
@@ -234,10 +256,8 @@ export default function App() {
 
   const openWorkspaceTab = (tab: WorkspaceTab) => {
     setActiveTab(tab);
-    const el = document.getElementById('workspace-tabs');
-    if (el) {
-      el.scrollIntoView({behavior: 'smooth', block: 'start'});
-    }
+    setMobileNavOpen(false);
+    window.scrollTo({top: 0, behavior: 'smooth'});
   };
 
   const selectedDistrict = useMemo(
@@ -436,279 +456,325 @@ export default function App() {
     Number(config.includeContours) +
     Number(isGaul && config.radiusKm > 0 && config.excludeChacoMargin);
 
+  const activeTabMeta: Record<WorkspaceTab, {label: string; group: string}> = {
+    mapa: {label: 'Mapa y Riesgo', group: 'Monitoreo'},
+    hidrologia: {label: 'Hidrología en Vivo', group: 'Monitoreo'},
+    'lluvia-cauces': {label: 'Cruces y Lluvia DMH', group: 'Monitoreo'},
+    refugios: {label: 'Refugios y Albergues', group: 'Impacto y Gestión'},
+    viviendas: {label: 'Viviendas y Relieve', group: 'Impacto y Gestión'},
+    gee: {label: 'Código Earth Engine', group: 'Herramientas'},
+  };
+
+  const navGroups: Array<{
+    title: string;
+    items: Array<{
+      id: WorkspaceTab;
+      label: string;
+      icon: typeof MapIcon;
+      count?: number;
+    }>;
+  }> = [
+    {
+      title: 'Monitoreo',
+      items: [
+        {id: 'mapa', label: 'Mapa y Riesgo', icon: MapIcon},
+        {id: 'hidrologia', label: 'Hidrología en Vivo', icon: Activity},
+        {id: 'lluvia-cauces', label: 'Cruces y Lluvia', icon: CloudRain},
+      ],
+    },
+    {
+      title: 'Impacto y gestión',
+      items: [
+        {
+          id: 'refugios',
+          label: 'Refugios',
+          icon: Building2,
+          count: shelters.length > 0 ? shelters.length : undefined,
+        },
+        {id: 'viviendas', label: 'Viviendas y Relieve', icon: Home},
+      ],
+    },
+    {
+      title: 'Herramientas',
+      items: [{id: 'gee', label: 'Código Earth Engine', icon: Code2}],
+    },
+  ];
+
+  const shortDistrictName = isGaul
+    ? config.useCustomDistrictName
+      ? config.customAdm2 || 'Personalizado'
+      : selectedDistrict.name
+    : `Radio ${config.radiusKm.toFixed(1)} km`;
+
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
-      {/* Top Bar Contract: 3 zones separated by gap-6 */}
-      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-950/90 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-4 sm:gap-6">
-          <a
-            href="#workspace-tabs"
-            onClick={(e) => {
-              e.preventDefault();
-              openWorkspaceTab('mapa');
-            }}
-            className="flex items-center gap-2.5 sm:gap-3 shrink-0 min-w-0 focus-visible:outline-none"
-            title="Agencia Espacial del Paraguay · GEO Lab — Monitor Hídrico Paraguay"
-          >
-            <img
-              src={`${import.meta.env.BASE_URL}assets/aistudio/Agencia_Espacial_d6f1945a.png`}
-              alt="Agencia Espacial del Paraguay"
-              className="h-8 sm:h-10 max-w-[165px] sm:max-w-none w-auto object-contain shrink-0 dark:bg-white dark:px-2 dark:py-0.5 dark:rounded-md"
-            />
-            <span className="h-7 w-px bg-slate-200 dark:bg-slate-800 shrink-0" aria-hidden="true" />
-            <span className="inline-flex items-center bg-slate-900 px-2 py-1 rounded-md shrink-0">
+    <div className="min-h-screen flex flex-col bg-[#f4f6f9] dark:bg-[#060a13] text-slate-900 dark:text-slate-100 transition-colors">
+      {/* Slim Single-Row Top Bar */}
+      <header className="sticky top-0 z-30 h-14 bg-white/95 dark:bg-[#0b101b]/95 backdrop-blur-md border-b border-slate-200/90 dark:border-slate-800/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none">
+        <div className="h-full w-full px-3 sm:px-5 flex items-center justify-between gap-4">
+          {/* Zone 1: Menu toggle + institutional brand */}
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((v) => !v)}
+              aria-label="Abrir menú de navegación"
+              className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer shrink-0"
+            >
+              <Menu className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              aria-label={sidebarOpen ? 'Ocultar panel lateral' : 'Mostrar panel lateral'}
+              title={sidebarOpen ? 'Ocultar panel lateral' : 'Mostrar panel lateral'}
+              className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+            >
+              {sidebarOpen ? (
+                <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+
+            <a
+              href="#workspace-main"
+              onClick={(e) => {
+                e.preventDefault();
+                openWorkspaceTab('mapa');
+              }}
+              className="flex items-center gap-2.5 shrink-0 focus-visible:outline-none"
+              title="Agencia Espacial del Paraguay · GEO Lab — Monitor Hídrico Paraguay"
+            >
+              <img
+                src={`${import.meta.env.BASE_URL}assets/aistudio/Agencia_Espacial_d6f1945a.png`}
+                alt="Agencia Espacial del Paraguay"
+                className="block dark:hidden h-7 sm:h-8 max-w-[140px] sm:max-w-none w-auto object-contain shrink-0"
+              />
+              <img
+                src={`${import.meta.env.BASE_URL}assets/aistudio/GEOLab_letras_blancas_ce69944a.png`}
+                alt="Agencia Espacial del Paraguay"
+                className="hidden dark:block h-7 sm:h-8 max-w-[140px] sm:max-w-none w-auto object-contain shrink-0"
+              />
+              <span className="h-5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" aria-hidden="true" />
+              <img
+                src={`${import.meta.env.BASE_URL}assets/aistudio/geolab_logo_negro_3ef27b35.png`}
+                alt="GEO Lab"
+                className="block dark:hidden h-6 sm:h-7 w-auto object-contain shrink-0"
+              />
               <img
                 src={`${import.meta.env.BASE_URL}assets/aistudio/GEO_Lab_fondo_blanco_49b48acd.png`}
                 alt="GEO Lab"
-                className="h-6 sm:h-7 w-auto object-contain shrink-0"
+                className="hidden dark:block h-6 sm:h-7 w-auto object-contain shrink-0"
               />
-            </span>
-            <span className="hidden xl:inline-block h-7 w-px bg-slate-200 dark:bg-slate-800 shrink-0" aria-hidden="true" />
-            <span className="hidden xl:inline-block text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-              Monitor Hídrico Paraguay
-            </span>
-          </a>
+              <span className="hidden md:inline-block h-5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" aria-hidden="true" />
+              <span className="hidden md:inline-block text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                Monitor Hídrico
+              </span>
+            </a>
+          </div>
 
-          <nav
-            aria-label="Navegación principal"
-            className="hidden lg:flex items-center gap-5 text-[13px] xl:text-sm font-medium text-slate-600 dark:text-slate-400"
-          >
-            {(
-              [
-                {id: 'mapa', label: 'Mapa y Riesgo'},
-                {id: 'hidrologia', label: 'Hidrología en Vivo'},
-                {id: 'lluvia-cauces', label: 'Cruces y Lluvia DMH'},
-                {
-                  id: 'refugios',
-                  label:
-                    shelters.length > 0
-                      ? `Refugios (${shelters.length})`
-                      : 'Refugios',
-                },
-                {id: 'viviendas', label: 'Viviendas y Relieve'},
-                {id: 'gee', label: 'Código GEE'},
-              ] as const
-            ).map((item) => {
-              const isCurrent = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => openWorkspaceTab(item.id)}
-                  className={`py-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                    isCurrent
-                      ? 'text-slate-900 dark:text-white font-semibold underline decoration-2 decoration-sky-700 dark:decoration-sky-400 underline-offset-8'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
+          {/* Zone 2: Quiet breadcrumb context */}
+          <div className="hidden xl:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 truncate">
+            <span>{activeTabMeta[activeTab].group}</span>
+            <span aria-hidden="true">/</span>
+            <span className="font-medium text-slate-800 dark:text-slate-200">
+              {activeTabMeta[activeTab].label}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+              {shortDistrictName}
+            </span>
+          </div>
 
+          {/* Zone 3: Unified Export dropdown + Theme toggle */}
           <div className="flex items-center gap-2 shrink-0">
+            <div ref={exportMenuRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={openExportMenu}
+                onClick={() => setOpenExportMenu((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 dark:bg-sky-700 hover:bg-slate-800 dark:hover:bg-sky-600 rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+              >
+                {exportFeedback ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {exportFeedback === 'pdf'
+                        ? 'PDF listo'
+                        : exportFeedback === 'txt'
+                          ? 'TXT listo'
+                          : 'CSV listo'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Exportar</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                        openExportMenu ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </>
+                )}
+              </button>
+
+              {openExportMenu && (
+                <div className="ui-popover-in origin-top-right absolute right-0 mt-1.5 w-60 z-50 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-lg shadow-slate-950/10 dark:shadow-black/40 p-1.5 space-y-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleExportPdf();
+                      setOpenExportMenu(false);
+                    }}
+                    className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-md text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <FileDown className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <div className="font-semibold">Resumen Ejecutivo (.PDF)</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Informe completo para impresión
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleExportTxt();
+                      setOpenExportMenu(false);
+                    }}
+                    className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-md text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <div className="font-semibold">Informe Técnico (.TXT)</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Resumen legible y métricas
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleExportSatelliteCsv();
+                      setOpenExportMenu(false);
+                    }}
+                    className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-md text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <div className="font-semibold">CSV Satelital (S1 / S2)</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Metadatos y umbrales de agua
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
               aria-label={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
               title={theme === 'dark' ? 'Modo claro' : 'Modo oscuro'}
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+              className="inline-flex items-center justify-center w-8 h-8 text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-md transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
             >
               {theme === 'dark' ? (
-                <>
-                  <Sun className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                  <span className="hidden sm:inline">Claro</span>
-                </>
+                <Sun className="w-4 h-4 text-amber-400" aria-hidden="true" />
               ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
-                  <span className="hidden sm:inline">Oscuro</span>
-                </>
+                <Moon className="w-4 h-4 text-slate-600" aria-hidden="true" />
               )}
             </button>
           </div>
         </div>
       </header>
 
-      {/* Main Container */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-7">
-        {/* Title & Quantitative Telemetry Row */}
-        <section className="pb-6 mb-6 border-b border-slate-200 dark:border-slate-800">
-          <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-            <div className="flex flex-col gap-1.5 max-w-4xl">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <span>Paraguay · Vigilancia Distrital e Hídrica</span>
-                <span aria-hidden="true">·</span>
-                <span>Sistema {selectedDistrict.riverSystem}</span>
-              </div>
+      {/* Mobile Drawer Backdrop */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[1px] lg:hidden"
+          onClick={() => setMobileNavOpen(false)}
+          aria-hidden="true"
+        />
+      )}
 
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
-                {isGaul
-                  ? `Análisis Distrital: ${activeDistrictName}${config.radiusKm > 0 ? ` + Buffer ${config.radiusKm.toFixed(1)} km` : ''}`
-                  : `Radio de ${config.radiusKm.toFixed(1)} km · Altitud, Riesgo y Viviendas 2026`}
-              </h1>
-
-              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                {selectedDistrict.summary}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0 pt-1">
-              <button
-                type="button"
-                onClick={handleExportPdf}
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-sky-700 hover:bg-slate-800 dark:hover:bg-sky-800 rounded-md transition-colors cursor-pointer whitespace-nowrap shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
-              >
-                {exportFeedback === 'pdf' ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                    PDF descargado
-                  </>
-                ) : (
-                  <>
-                    <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-                    Resumen Ejecutivo (PDF)
-                  </>
-                )}
-              </button>
-
-              <div ref={exportMenuRef} className="relative">
-                <button
-                  type="button"
-                  aria-expanded={openExportMenu}
-                  onClick={() => setOpenExportMenu((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-md transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
-                >
-                  {exportFeedback === 'txt' ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                      TXT descargado
-                    </>
-                  ) : exportFeedback === 'csv' ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                      CSV descargado
-                    </>
-                  ) : (
-                    <>
-                      <span>Más formatos</span>
-                      <ChevronDown
-                        className={`w-3.5 h-3.5 transition-transform ${openExportMenu ? 'rotate-180' : ''}`}
-                        aria-hidden="true"
-                      />
-                    </>
-                  )}
-                </button>
-
-                {openExportMenu && (
-                  <div className="absolute right-0 mt-1.5 w-52 z-40 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5 space-y-1 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleExportTxt();
-                        setOpenExportMenu(false);
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
-                      <div>
-                        <div className="font-semibold">Informe Técnico (.TXT)</div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Resumen legible y métricas
-                        </div>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleExportSatelliteCsv();
-                        setOpenExportMenu(false);
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400 shrink-0" aria-hidden="true" />
-                      <div>
-                        <div className="font-semibold">CSV Satelital (S1 / S2)</div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Metadatos y umbrales agua
-                        </div>
-                      </div>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
+      {/* App Shell: Grouped Sidebar + Full-Height Workspace */}
+      <div className="flex-1 flex w-full relative">
+        {/* Unified Left Sidebar (Navigation + Analysis Parameters) */}
+        <aside
+          aria-label="Menú y parámetros del análisis"
+          className={`${
+            mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
+          } ${
+            sidebarOpen ? 'lg:flex lg:w-[272px]' : 'lg:hidden'
+          } fixed lg:sticky top-0 lg:top-14 left-0 z-50 lg:z-20 h-screen lg:h-[calc(100vh-3.5rem)] w-[280px] shrink-0 flex flex-col bg-white dark:bg-[#0b101b] border-r border-slate-200/90 dark:border-slate-800/90 overflow-y-auto transition-transform duration-200 ease-out lg:translate-x-0`}
+        >
+          {/* Mobile drawer header */}
+          <div className="flex lg:hidden items-center justify-between px-4 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0">
+            <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Monitor Hídrico
+            </span>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              aria-label="Cerrar menú"
+              className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
           </div>
 
-          {/* 4-column metric strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mt-5">
-            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Distrito / Ámbito</div>
-              <div className="text-lg font-mono font-bold text-slate-900 dark:text-slate-100 mt-1 truncate">
-                {isGaul
-                  ? config.useCustomDistrictName
-                    ? config.customAdm2 || 'Personalizado'
-                    : selectedDistrict.name
-                  : `Radio ${config.radiusKm.toFixed(1)} km`}
+          {/* Primary Navigation (Grouped, Single Source of Truth) */}
+          <nav aria-label="Vistas de la plataforma" className="p-3 space-y-4">
+            {navGroups.map((group) => (
+              <div key={group.title} className="space-y-0.5">
+                <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  {group.title}
+                </div>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => openWorkspaceTab(item.id)}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-[13px] transition-all duration-150 cursor-pointer whitespace-nowrap ${
+                        isActive
+                          ? 'bg-sky-50/90 dark:bg-sky-950/60 text-sky-900 dark:text-sky-100 font-semibold ring-1 ring-sky-200/80 dark:ring-sky-900/70'
+                          : 'text-slate-700 dark:text-slate-300 font-medium hover:bg-slate-100/90 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2.5 min-w-0">
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${
+                            isActive
+                              ? 'text-sky-700 dark:text-sky-400'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.count != null && (
+                        <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                          {item.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-            </div>
+            ))}
+          </nav>
 
-            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                {isGaul ? 'Superficie estimada AOI' : 'Superficie circular'}
-              </div>
-              <div className="text-xl font-mono font-bold text-slate-900 dark:text-slate-100 mt-1">
-                ~{totalAreaKm2.toFixed(0)}
-                <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-1.5">
-                  km² {isGaul && config.radiusKm === 0 ? '(exacto)' : `(+${config.radiusKm.toFixed(1)} km)`}
-                </span>
-              </div>
-            </div>
-
-            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Rango altitudinal / cota ref.</div>
-              <div className="text-xl font-mono font-bold text-slate-900 dark:text-slate-100 mt-1">
-                {selectedDistrict.minElevM}–{selectedDistrict.maxElevM}
-                <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-1.5">
-                  m (ref. {config.riverBaselineM.toFixed(2)} m)
-                </span>
-              </div>
-            </div>
-
-            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                Población INE 2022 {ineStats ? `· ${ineStats.totalDwellings.toLocaleString('es-PY')} viv.` : ''}
-              </div>
-              <div className="text-xl font-mono font-bold text-slate-900 dark:text-slate-100 mt-1">
-                {ineStats
-                  ? ineStats.populationTotal.toLocaleString('es-PY')
-                  : ineLoading
-                    ? '...'
-                    : selectedDistrict.id === 'asuncion'
-                      ? `~${totalExposedHouses2026.toLocaleString('es-PY')}`
-                      : 'OBv3 + S2'}
-                <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-1.5">
-                  {ineStats
-                    ? liveMapSummary && liveMapSummary.estimatedPopAtRiskTotal > 0
-                      ? `hab. (${liveMapSummary.estimatedPopAtRiskTotal.toLocaleString('es-PY')} en riesgo)`
-                      : `hab. (${ineStats.personsPerTotalDwelling.toFixed(2)} h/v)`
-                    : selectedDistrict.id === 'asuncion'
-                      ? 'unidades'
-                      : 'conteo en GEE'}
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Asymmetric Split Console */}
-        <div className="flex flex-col lg:flex-row items-start gap-6 xl:gap-8">
-          {/* Left Calibration & Parameter Rail (Collapsible Accordions) */}
-          <aside className="w-full lg:w-[320px] shrink-0 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Parámetros del Análisis
+          {/* Parameters Section */}
+          <div className="px-3 pt-3 pb-6 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h2 className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Parámetros de análisis
               </h2>
               <button
                 type="button"
@@ -716,12 +782,13 @@ export default function App() {
                   setDeptFilter('Todos');
                   setConfig(DEFAULT_GEE_CONFIG);
                 }}
-                className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap"
               >
                 <RotateCcw className="w-3 h-3" aria-hidden="true" />
                 Restablecer
               </button>
             </div>
+
 
             {/* Accordion 1: Distrito y Ámbito */}
             <div className="border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
@@ -825,20 +892,27 @@ export default function App() {
                         </select>
                       </div>
 
-                      <label className="flex items-start gap-2 cursor-pointer text-[11px] text-slate-600 dark:text-slate-400 pt-0.5">
-                        <input
-                          type="checkbox"
+                      <div
+                        onClick={() =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            useCustomDistrictName: !prev.useCustomDistrictName,
+                          }))
+                        }
+                        className="flex items-center justify-between gap-2.5 cursor-pointer text-[11px] text-slate-600 dark:text-slate-300 pt-1 hover:text-slate-900 dark:hover:text-white transition-colors"
+                      >
+                        <span>Distrito manual (ADM1 / ADM2)</span>
+                        <ToggleSwitch
                           checked={config.useCustomDistrictName}
-                          onChange={(e) =>
+                          onChange={(checked) =>
                             setConfig((prev) => ({
                               ...prev,
-                              useCustomDistrictName: e.target.checked,
+                              useCustomDistrictName: checked,
                             }))
                           }
-                          className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-sky-700"
+                          ariaLabel="Distrito manual ADM1 y ADM2"
                         />
-                        <span>Distrito manual (ADM1 / ADM2)</span>
-                      </label>
+                      </div>
 
                       {config.useCustomDistrictName && (
                         <div className="grid grid-cols-2 gap-2 pt-0.5">
@@ -1156,55 +1230,76 @@ export default function App() {
               </button>
 
               {openSidebarSections.layers && (
-                <div className="p-3 space-y-2.5 bg-white dark:bg-slate-900">
-                  <label className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={config.includeHousingPolygons2026}
-                      onChange={(e) =>
-                        setConfig((prev) => ({
-                          ...prev,
-                          includeHousingPolygons2026: e.target.checked,
-                        }))
-                      }
-                      className="rounded border-slate-300 dark:border-slate-600 accent-sky-700"
-                    />
+                <div className="p-3 space-y-2 bg-white dark:bg-slate-900">
+                  <div
+                    onClick={() =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        includeHousingPolygons2026: !prev.includeHousingPolygons2026,
+                      }))
+                    }
+                    className="flex items-center justify-between gap-2.5 px-1.5 py-1 -mx-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer text-xs text-slate-700 dark:text-slate-300 transition-colors"
+                  >
                     <span>Polígonos viviendas (Base 2026)</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={config.includeHillshade}
-                      onChange={(e) =>
+                    <ToggleSwitch
+                      checked={config.includeHousingPolygons2026}
+                      onChange={(checked) =>
                         setConfig((prev) => ({
                           ...prev,
-                          includeHillshade: e.target.checked,
+                          includeHousingPolygons2026: checked,
                         }))
                       }
-                      className="rounded border-slate-300 dark:border-slate-600 accent-sky-700"
+                      ariaLabel="Polígonos viviendas Base 2026"
                     />
-                    <span>Relieve sombreado (Hillshade)</span>
-                  </label>
+                  </div>
 
-                  <div className="space-y-2">
-                    <label className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
-                      <input
-                        type="checkbox"
+                  <div
+                    onClick={() =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        includeHillshade: !prev.includeHillshade,
+                      }))
+                    }
+                    className="flex items-center justify-between gap-2.5 px-1.5 py-1 -mx-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer text-xs text-slate-700 dark:text-slate-300 transition-colors"
+                  >
+                    <span>Relieve sombreado (Hillshade)</span>
+                    <ToggleSwitch
+                      checked={config.includeHillshade}
+                      onChange={(checked) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          includeHillshade: checked,
+                        }))
+                      }
+                      ariaLabel="Relieve sombreado Hillshade"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          includeContours: !prev.includeContours,
+                        }))
+                      }
+                      className="flex items-center justify-between gap-2.5 px-1.5 py-1 -mx-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer text-xs text-slate-700 dark:text-slate-300 transition-colors"
+                    >
+                      <span>Curvas de nivel</span>
+                      <ToggleSwitch
                         checked={config.includeContours}
-                        onChange={(e) =>
+                        onChange={(checked) =>
                           setConfig((prev) => ({
                             ...prev,
-                            includeContours: e.target.checked,
+                            includeContours: checked,
                           }))
                         }
-                        className="rounded border-slate-300 dark:border-slate-600 accent-sky-700"
+                        ariaLabel="Curvas de nivel"
                       />
-                      <span>Curvas de nivel</span>
-                    </label>
+                    </div>
 
                     {config.includeContours && (
-                      <div className="pl-6 flex items-center gap-2">
+                      <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60">
                         <span className="text-[11px] text-slate-500 dark:text-slate-400">Paso:</span>
                         <div className="flex items-center gap-1">
                           {[5, 10, 20].map((val) => (
@@ -1217,10 +1312,10 @@ export default function App() {
                                   contourIntervalM: val,
                                 }))
                               }
-                              className={`px-2 py-0.5 text-[11px] font-mono rounded border cursor-pointer ${
+                              className={`px-2 py-0.5 text-[11px] font-mono rounded-md border transition-colors cursor-pointer ${
                                 config.contourIntervalM === val
                                   ? 'bg-sky-700 text-white border-sky-700'
-                                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                               }`}
                             >
                               {val}m
@@ -1232,20 +1327,27 @@ export default function App() {
                   </div>
 
                   {isGaul && config.radiusKm > 0 && (
-                    <label className="flex items-start gap-2.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300 pt-0.5">
-                      <input
-                        type="checkbox"
+                    <div
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          excludeChacoMargin: !prev.excludeChacoMargin,
+                        }))
+                      }
+                      className="flex items-center justify-between gap-2.5 px-1.5 py-1 -mx-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer text-xs text-slate-700 dark:text-slate-300 transition-colors"
+                    >
+                      <span>Excluir margen chaqueño</span>
+                      <ToggleSwitch
                         checked={config.excludeChacoMargin}
-                        onChange={(e) =>
+                        onChange={(checked) =>
                           setConfig((prev) => ({
                             ...prev,
-                            excludeChacoMargin: e.target.checked,
+                            excludeChacoMargin: checked,
                           }))
                         }
-                        className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-sky-700"
+                        ariaLabel="Excluir margen chaqueño Presidente Hayes"
                       />
-                      <span>Excluir margen chaqueño (Pte. Hayes)</span>
-                    </label>
+                    </div>
                   )}
 
                   <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -1264,118 +1366,100 @@ export default function App() {
                 </div>
               )}
             </div>
+            </div>
           </aside>
 
-          {/* Main Stage with Focused Workspace Tabs */}
-          <div className="flex-1 min-w-0 space-y-5">
-            {/* Workspace Tab Switcher */}
-            <div
-              id="workspace-tabs"
-              role="tablist"
-              aria-label="Secciones de análisis"
-              className="scroll-mt-20 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800"
-            >
-              {(
-                [
-                  {id: 'mapa', label: '1. Mapa y Riesgo'},
-                  {id: 'hidrologia', label: '2. Hidrología en Vivo'},
-                  {id: 'lluvia-cauces', label: '3. Cruces y Lluvia DMH'},
-                  {
-                    id: 'refugios',
-                    label:
-                      shelters.length > 0
-                        ? `4. Refugios (${shelters.length})`
-                        : '4. Refugios y Albergues',
-                  },
-                  {id: 'viviendas', label: '5. Viviendas y Relieve'},
-                  {id: 'gee', label: '6. Código Earth Engine'},
-                ] as const
-              ).map((tab) => {
-                const isSelected = activeTab === tab.id;
-                return (
+          {/* Main Workspace Canvas */}
+          <main
+            id="workspace-main"
+            className="flex-1 min-w-0 px-4 sm:px-6 py-4 space-y-4"
+          >
+            {/* Compact Contextual Heading + Quiet Unboxed Telemetry */}
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="min-w-0">
+                <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                  {activeTabMeta[activeTab].label} ·{' '}
+                  {isGaul
+                    ? `${activeDistrictName}${config.radiusKm > 0 ? ` + ${config.radiusKm.toFixed(1)} km` : ''}`
+                    : `Radio ${config.radiusKm.toFixed(1)} km`}
+                </h1>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
+                  <span className="font-sans">Sistema {selectedDistrict.riverSystem}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>~{totalAreaKm2.toFixed(0)} km²</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{selectedDistrict.minElevM}–{selectedDistrict.maxElevM} m s.n.m.</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center">
+                    {ineStats ? (
+                      `${ineStats.populationTotal.toLocaleString('es-PY')} hab. (INE 2022)`
+                    ) : ineLoading ? (
+                      <span className="ui-skeleton h-3 w-24 align-middle" aria-label="Cargando datos INE" />
+                    ) : selectedDistrict.id === 'asuncion' ? (
+                      `~${totalExposedHouses2026.toLocaleString('es-PY')} viv. expuestas`
+                    ) : (
+                      'INE S/D'
+                    )}
+                  </span>
+                  {ineStats &&
+                    liveMapSummary &&
+                    liveMapSummary.estimatedPopAtRiskTotal > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-red-700 dark:text-red-400 font-semibold">
+                          ~{liveMapSummary.estimatedPopAtRiskTotal.toLocaleString('es-PY')} hab. en riesgo
+                        </span>
+                      </>
+                    )}
+                </div>
+              </div>
+
+              {/* Compact inline live hydrology strip */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs shrink-0">
+                <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 font-mono tabular-nums">
+                  <Waves className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                  {liveHydroSummary.dmhStation ? (
+                    `${liveHydroSummary.dmhStation} ${
+                      liveHydroSummary.dmhLevelM != null
+                        ? `${liveHydroSummary.dmhLevelM.toFixed(2)} m`
+                        : 'S/D'
+                    } (${
+                      liveHydroSummary.dmhVariationCm != null
+                        ? `${liveHydroSummary.dmhVariationCm >= 0 ? '+' : ''}${liveHydroSummary.dmhVariationCm} cm`
+                        : 's/d'
+                    })`
+                  ) : (
+                    <span className="ui-skeleton h-3 w-28" aria-label="Sincronizando DMH" />
+                  )}
+                </span>
+                <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">
+                  ·
+                </span>
+                <span className="inline-flex items-center text-slate-600 dark:text-slate-400 font-mono tabular-nums">
+                  {liveHydroSummary.glofasDischargeM3s != null ? (
+                    `GloFAS ${Math.round(liveHydroSummary.glofasDischargeM3s).toLocaleString('es-PY')} m³/s${
+                      liveHydroSummary.glofasForecastPeakM3s != null
+                        ? ` → ${Math.round(liveHydroSummary.glofasForecastPeakM3s).toLocaleString('es-PY')}`
+                        : ''
+                    }`
+                  ) : (
+                    <span className="ui-skeleton h-3 w-24" aria-label="Sincronizando GloFAS" />
+                  )}
+                </span>
+                {activeTab !== 'hidrologia' && (
                   <button
-                    key={tab.id}
                     type="button"
-                    role="tab"
-                    aria-selected={isSelected}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                      isSelected
-                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/50 dark:hover:bg-slate-800/50'
-                    }`}
+                    onClick={() => setActiveTab('hidrologia')}
+                    className="font-sans text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
                   >
-                    {tab.label}
+                    Ver series →
                   </button>
-                );
-              })}
+                )}
+              </div>
             </div>
 
-            {/* Compact Live Hydrology Telemetry Bar (Visible on Map Tab) */}
-            {activeTab === 'mapa' && (
-              <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
-                    <Waves className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
-                    Hidrología:
-                  </span>
-                  <span className="text-slate-700 dark:text-slate-300 font-mono tabular-nums">
-                    {liveHydroSummary.dmhStation
-                      ? `${liveHydroSummary.dmhStation}: ${
-                          liveHydroSummary.dmhLevelM != null
-                            ? `${liveHydroSummary.dmhLevelM.toFixed(2)} m`
-                            : 'S/D'
-                        } (${
-                          liveHydroSummary.dmhVariationCm != null
-                            ? `${liveHydroSummary.dmhVariationCm >= 0 ? '+' : ''}${liveHydroSummary.dmhVariationCm} cm`
-                            : 's/d'
-                        } · ${liveHydroSummary.dmhAlertStatus ?? 'Normal'})`
-                      : 'DMH: sincronizando...'}
-                  </span>
-                  <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-slate-700 dark:text-slate-300 font-mono tabular-nums">
-                    {liveHydroSummary.glofasDischargeM3s != null
-                      ? `GloFAS: ${Math.round(liveHydroSummary.glofasDischargeM3s).toLocaleString('es-PY')} m³/s${
-                          liveHydroSummary.glofasForecastPeakM3s != null
-                            ? ` (Pico 14d: ${Math.round(liveHydroSummary.glofasForecastPeakM3s).toLocaleString('es-PY')} m³/s)`
-                            : ''
-                        }`
-                      : 'GloFAS: sincronizando...'}
-                  </span>
-                  <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-slate-700 dark:text-slate-300 font-mono tabular-nums">
-                    {liveHydroSummary.geoglowsRiverId != null
-                      ? `Arroyos (GEOGLOWS): ${
-                          liveHydroSummary.geoglowsForecastPeakAvgM3s != null
-                            ? `Pico 15d ${liveHydroSummary.geoglowsForecastPeakAvgM3s.toLocaleString('es-PY', {
-                                maximumFractionDigits: 1,
-                              })} m³/s`
-                            : 'sin dato'
-                        }${
-                          liveHydroSummary.geoglowsAlertLevel
-                            ? ` · ${liveHydroSummary.geoglowsAlertLevel}`
-                            : ''
-                        }`
-                      : 'Arroyos (GEOGLOWS): sincronizando...'}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('hidrologia')}
-                  className="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:text-sky-900 dark:hover:text-sky-300 hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
-                >
-                  Ver detalle →
-                </button>
-              </div>
-            )}
-
             {/* Tab 2 (Mounted continuously so DMH + GloFAS stay synced across tabs & exports) */}
-            <div className={activeTab === 'hidrologia' ? 'block' : 'hidden'}>
+            <div className={activeTab === 'hidrologia' ? 'block ui-fade-in' : 'hidden'}>
               <HydrologyLivePanel
                 district={selectedDistrict}
                 currentBaselineM={config.riverBaselineM}
@@ -1391,7 +1475,7 @@ export default function App() {
             </div>
 
             {/* Tab 3: Crossing Seeds, Waterways & DMH Rainfall Time-to-Impact */}
-            <div className={activeTab === 'lluvia-cauces' ? 'block' : 'hidden'}>
+            <div className={activeTab === 'lluvia-cauces' ? 'block ui-fade-in' : 'hidden'}>
               <RainfallCrossingsPanel
                 district={selectedDistrict}
                 riverBaselineM={config.riverBaselineM}
@@ -1401,7 +1485,7 @@ export default function App() {
             </div>
 
             {/* Tab 4: Refugios & Albergues (Static Real-Time Source + Excel Verification) */}
-            <div className={activeTab === 'refugios' ? 'block' : 'hidden'}>
+            <div className={activeTab === 'refugios' ? 'block ui-fade-in' : 'hidden'}>
               <RefugiosPanel
                 district={selectedDistrict}
                 riverBaselineM={config.riverBaselineM}
@@ -1423,7 +1507,7 @@ export default function App() {
             {/* Tab 1: Interactive Satellite Map & Profile */}
             <section
               id="mapa-topografico"
-              className={activeTab === 'mapa' ? 'block' : 'hidden'}
+              className={activeTab === 'mapa' ? 'block ui-fade-in' : 'hidden'}
             >
               <AsuncionTopoCanvas
                 aoiMode={config.aoiMode}
@@ -1506,96 +1590,56 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-                    <label className="flex items-start gap-2 cursor-pointer text-slate-700 dark:text-slate-300 p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
-                      <input
-                        type="checkbox"
-                        checked={config.includeClickInspector}
-                        onChange={(e) =>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                    {[
+                      {
+                        key: 'includeClickInspector' as const,
+                        label: 'Panel Map.onClick (altitud, jurisdicción y conteo)',
+                      },
+                      {
+                        key: 'includeFloodRiskIndex' as const,
+                        label: 'Índice IRI (SRTM + Pendiente + JRC Water)',
+                      },
+                      {
+                        key: 'includeSentinel1Flood' as const,
+                        label: 'Radar Sentinel-1 SAR (crecida sin nubes)',
+                      },
+                      {
+                        key: 'includeSlope' as const,
+                        label: 'Capa de pendiente en grados (Slope)',
+                      },
+                      {
+                        key: 'includeLegend' as const,
+                        label: 'Leyenda de riesgo y altitud en el mapa',
+                      },
+                      {
+                        key: 'includeExport' as const,
+                        label: 'Exportar GeoTIFF + Polígonos GeoJSON',
+                      },
+                    ].map((mod) => (
+                      <div
+                        key={mod.key}
+                        onClick={() =>
                           setConfig((prev) => ({
                             ...prev,
-                            includeClickInspector: e.target.checked,
+                            [mod.key]: !prev[mod.key],
                           }))
                         }
-                        className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-sky-700"
-                      />
-                      <span>Panel Map.onClick (altitud, jurisdicción y conteo)</span>
-                    </label>
-
-                    <label className="flex items-start gap-2 cursor-pointer text-slate-700 dark:text-slate-300 p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
-                      <input
-                        type="checkbox"
-                        checked={config.includeFloodRiskIndex}
-                        onChange={(e) =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            includeFloodRiskIndex: e.target.checked,
-                          }))
-                        }
-                        className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-sky-700"
-                      />
-                      <span>Índice IRI (SRTM + Pendiente + JRC Water)</span>
-                    </label>
-
-                    <label className="flex items-start gap-2 cursor-pointer text-slate-700 dark:text-slate-300 p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
-                      <input
-                        type="checkbox"
-                        checked={config.includeSentinel1Flood}
-                        onChange={(e) =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            includeSentinel1Flood: e.target.checked,
-                          }))
-                        }
-                        className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-sky-700"
-                      />
-                      <span>Radar Sentinel-1 SAR (crecida sin nubes)</span>
-                    </label>
-
-                    <label className="flex items-start gap-2 cursor-pointer text-slate-700 dark:text-slate-300 p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
-                      <input
-                        type="checkbox"
-                        checked={config.includeSlope}
-                        onChange={(e) =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            includeSlope: e.target.checked,
-                          }))
-                        }
-                        className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-sky-700"
-                      />
-                      <span>Capa de pendiente en grados (Slope)</span>
-                    </label>
-
-                    <label className="flex items-start gap-2 cursor-pointer text-slate-700 dark:text-slate-300 p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
-                      <input
-                        type="checkbox"
-                        checked={config.includeLegend}
-                        onChange={(e) =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            includeLegend: e.target.checked,
-                          }))
-                        }
-                        className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-sky-700"
-                      />
-                      <span>Leyenda de riesgo y altitud en el mapa</span>
-                    </label>
-
-                    <label className="flex items-start gap-2 cursor-pointer text-slate-700 dark:text-slate-300 p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
-                      <input
-                        type="checkbox"
-                        checked={config.includeExport}
-                        onChange={(e) =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            includeExport: e.target.checked,
-                          }))
-                        }
-                        className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-sky-700"
-                      />
-                      <span>Exportar GeoTIFF + Polígonos GeoJSON</span>
-                    </label>
+                        className="flex items-center justify-between gap-3 cursor-pointer text-slate-700 dark:text-slate-200 px-3 py-2.5 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors"
+                      >
+                        <span className="leading-snug">{mod.label}</span>
+                        <ToggleSwitch
+                          checked={config[mod.key]}
+                          onChange={(checked) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              [mod.key]: checked,
+                            }))
+                          }
+                          ariaLabel={mod.label}
+                        />
+                      </div>
+                    ))}
                   </div>
 
                   {/* Synced MNDWI & SAR Threshold Controls */}
@@ -1983,63 +2027,64 @@ export default function App() {
                 </section>
               </div>
             )}
-            {/* Legal Disclaimer Strip */}
-            <div className="px-4 py-2.5 border border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/40 rounded-lg text-[11px] text-amber-900 dark:text-amber-200 flex items-center gap-2">
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" aria-hidden="true" />
-              <span>{LEGAL_DISCLAIMER_TEXT}</span>
-            </div>
-          </div>
+          </main>
         </div>
-      </main>
+
+      {/* Quiet full-width legal disclaimer bar above footer */}
+      <div className="border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-100/80 dark:bg-[#0b101b]">
+        <div className="max-w-[1440px] mx-auto px-5 sm:px-6 py-2.5 flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+          <span>{LEGAL_DISCLAIMER_TEXT}</span>
+        </div>
+      </div>
 
       <footer
         id="fuentes-metodologia"
-        className="bg-[#121316] text-slate-200 border-t border-slate-800 mt-14 pt-12 pb-6 overflow-hidden"
+        className="bg-[#121316] text-slate-200 border-t border-slate-800 pt-10 pb-6"
       >
-        <div className="max-w-[1440px] mx-auto px-6">
+        <div className="max-w-[1440px] mx-auto px-5 sm:px-6">
           {/* Top Brand + Mission Tagline + Quick Action */}
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 pb-10 border-b border-white/10">
-            <div className="space-y-5 max-w-2xl">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="inline-flex items-center bg-white px-2.5 py-1 rounded-md">
-                  <img
-                    src={`${import.meta.env.BASE_URL}assets/aistudio/Agencia_Espacial_d6f1945a.png`}
-                    alt="Agencia Espacial del Paraguay"
-                    className="h-8 w-auto object-contain"
-                  />
-                </span>
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-white/10">
+            <div className="space-y-4 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-4">
+                <img
+                  src={`${import.meta.env.BASE_URL}assets/aistudio/GEOLab_letras_blancas_ce69944a.png`}
+                  alt="Agencia Espacial del Paraguay"
+                  className="h-8 w-auto object-contain"
+                />
+                <span className="h-6 w-px bg-white/15 shrink-0" aria-hidden="true" />
                 <img
                   src={`${import.meta.env.BASE_URL}assets/aistudio/GEO_Lab_fondo_blanco_49b48acd.png`}
                   alt="GEO Lab"
-                  className="h-8 w-auto object-contain"
+                  className="h-7 w-auto object-contain"
                 />
               </div>
 
-              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white leading-snug">
+              <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white leading-snug text-balance">
                 Vigilancia hidroespacial, riesgo altitudinal y teledetección
                 operativa para el territorio paraguayo.
               </h2>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
                 <button
                   type="button"
                   onClick={() => openWorkspaceTab('gee')}
-                  className="inline-flex items-center gap-2 bg-white text-[#121316] hover:bg-slate-200 font-semibold text-sm px-5 py-2.5 rounded-full transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 bg-white text-[#121316] hover:bg-slate-200 font-semibold text-xs px-4 py-2 rounded-md transition-colors cursor-pointer"
                 >
                   Generar Script Earth Engine
-                  <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
+                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   onClick={() => openWorkspaceTab('mapa')}
-                  className="inline-flex items-center gap-1.5 border border-white/20 text-slate-200 hover:bg-white/10 font-medium text-sm px-4 py-2.5 rounded-full transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 border border-white/20 text-slate-200 hover:bg-white/10 font-medium text-xs px-4 py-2 rounded-md transition-colors cursor-pointer"
                 >
                   Volver al mapa
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-8 gap-y-4 text-xs border-t md:border-t-0 pt-6 md:pt-0 border-white/10 shrink-0">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-8 gap-y-4 text-xs border-t md:border-t-0 pt-5 md:pt-0 border-white/10 shrink-0">
               <div>
                 <div className="text-slate-400">Resolución DEM</div>
                 <div className="text-base font-mono font-semibold text-white mt-0.5">
@@ -2273,10 +2318,10 @@ export default function App() {
             </div>
           </div>
 
-          {/* Oversized Translucent Watermark Wordmark */}
+          {/* Large Footer Wordmark */}
           <div
             aria-hidden="true"
-            className="select-none pointer-events-none pt-3 text-center font-extrabold tracking-tight text-white/[0.045] leading-[0.88] text-[clamp(2.5rem,9vw,7rem)] whitespace-nowrap"
+            className="select-none pointer-events-none pt-3 text-center font-extrabold tracking-tight text-white/[0.045] leading-[0.88] text-[clamp(2.5rem,9vw,7rem)] whitespace-nowrap overflow-hidden"
           >
             monitor hídrico
           </div>

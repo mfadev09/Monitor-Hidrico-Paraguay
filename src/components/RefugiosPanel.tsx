@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react';
 import {ParaguayDistrict} from '../data/paraguayDistricts';
+import {ToggleSwitch} from './ToggleSwitch';
 import {
   EvaluatedShelter,
   ShelterBaselineMode,
@@ -644,15 +645,18 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
-              <input
-                type="checkbox"
+            <div
+              onClick={() => onAutoSyncEnabledChange(!autoSyncEnabled)}
+              className="inline-flex items-center gap-2 cursor-pointer text-xs text-slate-700 dark:text-slate-300"
+            >
+              <ToggleSwitch
                 checked={autoSyncEnabled}
-                onChange={(e) => onAutoSyncEnabledChange(e.target.checked)}
-                className="rounded border-slate-300 dark:border-slate-600 accent-sky-700"
+                onChange={onAutoSyncEnabledChange}
+                accent="sky"
+                ariaLabel="Auto-actualizar cada 60 segundos"
               />
               <span>Auto-actualizar cada 60 s</span>
-            </label>
+            </div>
             <button
               type="button"
               onClick={() => onSyncGoogleSheetNow()}

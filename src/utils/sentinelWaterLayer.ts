@@ -106,7 +106,6 @@ export interface SentinelWaterConfig {
   s1BaseItems: S1SceneItem[];
   s1CurItems: S1SceneItem[];
   jrcItems?: JrcSceneItem[];
-  showSarBackdrop?: boolean;
   spatialMask?: SentinelSpatialMask;
 }
 
@@ -901,8 +900,6 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
     const sameSensor = this.cfg.sensorMode === next.sensorMode;
     const sameS2Index = (this.cfg.s2Index ?? 'mndwi') === (next.s2Index ?? 'mndwi');
     const sameS1Method = (this.cfg.s1Method ?? 'vv-vh') === (next.s1Method ?? 'vv-vh');
-    const sameBackdrop =
-      Boolean(this.cfg.showSarBackdrop) === Boolean(next.showSarBackdrop);
     const sameMndwi = Math.abs(this.cfg.mndwiThreshold - next.mndwiThreshold) < 1e-6;
     const sameSar = Math.abs(this.cfg.sarDbThreshold - next.sarDbThreshold) < 1e-6;
     const sameSdwi =
@@ -958,7 +955,7 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
       this.waterTileCache.clear();
       this.recomputeZonalMetrics();
     }
-    if (analysisChanged || !sameView || !sameBackdrop) {
+    if (analysisChanged || !sameView) {
       this.redraw();
     }
   }
@@ -1211,7 +1208,6 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
           jrcPermanentArr,
           curWaterArr,
           newFloodArr,
-          sarGrayArr,
         } = res;
         const totalPx = w * h;
         if (this.waterTileCache.size >= 140) {
@@ -1227,9 +1223,6 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
         const out = ctx.createImageData(w, h);
         const outData = out.data;
 
-        const showSarBg =
-          Boolean(cfgSnap.showSarBackdrop) && cfgSnap.sensorMode !== 's2-mndwi';
-
         for (let i = 0; i < totalPx; i++) {
           if (spatialGrid) {
             const px = i % w;
@@ -1244,15 +1237,6 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
           const isPermanent =
             jrcPermanentArr[i] === 1 || baseWaterArr[i] === 1;
           const isCur = curWaterArr[i] === 1;
-
-          // Render optional Sentinel-1 SAR grayscale backdrop inside District + 5 km Buffer
-          if (showSarBg && sarGrayArr[i] > 0) {
-            const g = sarGrayArr[i];
-            outData[p] = g;
-            outData[p + 1] = g;
-            outData[p + 2] = g;
-            outData[p + 3] = 165;
-          }
 
           if (cfgSnap.viewMode === 'november') {
             if (isPermanent) {
