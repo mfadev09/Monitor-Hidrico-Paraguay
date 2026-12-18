@@ -56,7 +56,7 @@ export interface ExposedHousingSectorSummary {
   status2026: string;
 }
 
-export const RIVER_MEAN_LEVEL_M = 54.0;
+export const RIVER_MEAN_LEVEL_M = 54.1073;
 export const ASUNCION_DISTRICT_AREA_KM2 = 117.0;
 
 export const ASUNCION_DISTRICT_POLYGON: Array<{lat: number; lon: number}> = [
@@ -479,40 +479,74 @@ export function sampleDistrictSlopeDeg(
   return (rad * 180) / Math.PI;
 }
 
+export interface FloodRiskOptions {
+  districtDatumM?: number;
+  hydraulicallyConnected?: boolean | null;
+}
+
 export function computeFloodRiskIndex(
   elevationM: number,
   slopeDeg: number,
-  riverBaselineM = RIVER_MEAN_LEVEL_M
+  riverBaselineM = RIVER_MEAN_LEVEL_M,
+  options?: FloodRiskOptions
 ): FloodRiskResult {
   const heightAboveRiverM = elevationM - riverBaselineM;
-  const elevFactor = Math.max(0, Math.min(1, 1 - heightAboveRiverM / 20));
+  const surgeAboveDatum =
+    options?.districtDatumM !== undefined
+      ? Math.max(0, riverBaselineM - options.districtDatumM)
+      : 0;
+
+  // When riverBaselineM represents an elevated live flood stage above datum (e.g. 61.61 m),
+  // tighten flood-margin bands so terrain <= cota + 1.5 m is critical rather than shifting +6 m higher.
+  const critThresholdM = Math.max(1.5, 6.0 - surgeAboveDatum * 0.6);
+  const highThresholdM = Math.max(4.0, 10.5 - surgeAboveDatum * 0.7);
+  const modThresholdM = Math.max(7.5, 18.0 - surgeAboveDatum * 0.85);
+
+  const elevFactor = Math.max(0, Math.min(1, 1 - heightAboveRiverM / Math.max(10, modThresholdM + 2)));
   const slopeFactor = Math.max(0, Math.min(1, 1 - slopeDeg / 8));
   const surgeFactor =
-    heightAboveRiverM <= 6.5 ? 1 : heightAboveRiverM <= 11 ? 0.45 : 0;
+    heightAboveRiverM <= critThresholdM + 0.5
+      ? 1
+      : heightAboveRiverM <= highThresholdM + 0.5
+        ? 0.45
+        : 0;
 
-  const iriScore = Math.round(
+  let iriScore = Math.round(
     (elevFactor * 0.62 + slopeFactor * 0.23 + surgeFactor * 0.15) * 100
   );
 
-  if (iriScore >= 72 || heightAboveRiverM < 6) {
+  // Hydraulic connectivity check: isolated inland depressions disconnected from river channel
+  // are attenuated from direct fluvial critical risk to pluvial/drainage moderate risk.
+  if (options?.hydraulicallyConnected === false && heightAboveRiverM <= highThresholdM) {
+    iriScore = Math.min(iriScore, 44);
+    return {
+      iriScore,
+      level: 'Moderado',
+      color: '#ca8a04',
+      heightAboveRiverM,
+      description: 'Depresión aislada sin conexión hidráulica superficial al cauce (anegamiento pluvial).',
+    };
+  }
+
+  if (iriScore >= 72 || heightAboveRiverM < critThresholdM) {
     return {
       iriScore,
       level: 'Crítico',
       color: '#dc2626',
       heightAboveRiverM,
-      description: 'Inundación directa ante crecidas ordinarias del nivel base.',
+      description: 'Inundación directa ante crecidas ordinarias o nivel actual del río.',
     };
   }
-  if (iriScore >= 50 || heightAboveRiverM < 10.5) {
+  if (iriScore >= 50 || heightAboveRiverM < highThresholdM) {
     return {
       iriScore,
       level: 'Alto',
       color: '#ea580c',
       heightAboveRiverM,
-      description: 'Afectación en crecidas extraordinarias o desbordes de cauce.',
+      description: 'Afectación en crecidas extraordinarias o franja de desborde inmediato.',
     };
   }
-  if (iriScore >= 28 || heightAboveRiverM < 18) {
+  if (iriScore >= 28 || heightAboveRiverM < modThresholdM) {
     return {
       iriScore,
       level: 'Moderado',

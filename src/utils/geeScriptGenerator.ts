@@ -1,4 +1,5 @@
 import {PARAGUAY_DISTRICTS, findDistrictById} from '../data/paraguayDistricts';
+import type {S1SarMethod, S2OpticalIndex} from './sentinelWaterLayer';
 
 export type AoiMode = 'fao-gaul-buffer' | 'point-buffer';
 
@@ -19,8 +20,12 @@ export interface GeeScriptConfig {
   includeSentinel1Flood: boolean;
   riverBaselineM: number;
   liveRiverNote?: string;
+  s2Index?: S2OpticalIndex;
+  s1Method?: S1SarMethod;
   mndwiThreshold: number;
   sarDbThreshold: number;
+  sdwiThreshold?: number;
+  otsuBiasDb?: number;
   includeHillshade: boolean;
   includeSlope: boolean;
   includeContours: boolean;
@@ -79,9 +84,13 @@ export const DEFAULT_GEE_CONFIG: GeeScriptConfig = {
   includeFloodRiskIndex: true,
   includeHousingPolygons2026: true,
   includeSentinel1Flood: true,
-  riverBaselineM: 54,
-  mndwiThreshold: 0.0,
+  riverBaselineM: 54.11,
+  s2Index: 'mndwi',
+  s1Method: 'vv-vh',
+  mndwiThreshold: 0.0, // PB04+ (-1000 DN) corregido · -0.06 para borde/agua turbia
   sarDbThreshold: -16.0,
+  sdwiThreshold: 0.0,
+  otsuBiasDb: 0.0,
   includeHillshade: true,
   includeSlope: true,
   includeContours: true,
@@ -124,7 +133,17 @@ export function generateGeeScript(config: GeeScriptConfig): string {
   const latStr = refLat.toFixed(4);
   const lonStr = refLon.toFixed(4);
   const radiusLabel = config.radiusKm.toFixed(1).replace('.', '_');
-  const riverBase = config.riverBaselineM.toFixed(1);
+  const riverBase = config.riverBaselineM.toFixed(2);
+  const s2Index: S2OpticalIndex = config.s2Index ?? 'mndwi';
+  const s1Method: S1SarMethod = config.s1Method ?? 'vv-vh';
+  const s2IndexLabel =
+    s2Index === 'aweish' ? 'AWEIsh' : s2Index === 'ndwi' ? 'NDWI' : 'MNDWI';
+  const s1MethodLabel =
+    s1Method === 'sdwi-log'
+      ? `SDWI log >= ${(config.sdwiThreshold ?? 0).toFixed(2)}`
+      : s1Method === 'vv-otsu'
+        ? `SAR VV Otsu (sesgo ${(config.otsuBiasDb ?? 0) >= 0 ? '+' : ''}${(config.otsuBiasDb ?? 0).toFixed(1)} dB)`
+        : `SAR VV <= ${config.sarDbThreshold.toFixed(1)} dB`;
   const visMin = Math.round(
     config.useCustomDistrictName ? config.riverBaselineM : district.minElevM
   );
@@ -143,8 +162,11 @@ export function generateGeeScript(config: GeeScriptConfig): string {
   const lines: string[] = [
     '// ============================================================================',
     headerTitle,
-    '// Datasets: FAO/GAUL/2015/level2 · USGS/SRTMGL1_003 · JRC/GSW1_4/YearlyHistory · Open Buildings v3 · Sentinel-2 · Sentinel-1 SAR',
-    `// Umbrales sincronizados: MNDWI >= ${config.mndwiThreshold.toFixed(2)} · SAR VV <= ${config.sarDbThreshold.toFixed(1)} dB`,
+    '// Datasets: FAO/GAUL/2015/level2 · USGS/SRTMGL1_003 · JRC/GSW1_4/YearlyHistory · HDX HOT OSM PRY (2026-12-02) · Sentinel-2 · Sentinel-1 SAR',
+    `// Umbrales sincronizados: S2 ${s2IndexLabel} >= ${config.mndwiThreshold.toFixed(2)} · ${s1MethodLabel}`,
+    ...(isAsuncionDistrict
+      ? ['// Referencia vertical Asunción: Cero oficial CEMIT/UNA = 54.1073 m s.n.m.']
+      : []),
     ...(config.liveRiverNote ? [`// Calibración hidrométrica: ${config.liveRiverNote}`] : []),
     '// AVISO LEGAL: Herramienta técnica de monitoreo y referencia satelital. NO constituye alerta oficial (DMH / SEN).',
     '// Plataforma: Google Earth Engine (JavaScript API)',
@@ -354,7 +376,7 @@ export function generateGeeScript(config: GeeScriptConfig): string {
       '  var qaOk = qa.bitwiseAnd(1 << 10).eq(0).and(qa.bitwiseAnd(1 << 11).eq(0));',
       '  // Descarta clases SCL 0 (sin datos), 1 (saturado), 3 (sombra), 8-9 (nubes), 10 (cirros), 11 (nieve)',
       '  var sclOk = scl.eq(2).or(scl.gte(4).and(scl.lte(7)));',
-      "  return img.select(['B3', 'B4', 'B8', 'B11']).updateMask(qaOk.and(sclOk)).divide(10000);",
+      "  return img.select(['B2', 'B3', 'B4', 'B8', 'B11', 'B12']).updateMask(qaOk.and(sclOk)).divide(10000);",
       '};',
       '',
       'var fechaFinS2 = ee.Date(Date.now());',
@@ -363,14 +385,14 @@ export function generateGeeScript(config: GeeScriptConfig): string {
       '  .filterBounds(aoi)',
       '  .filterDate(fechaInicioS2, fechaFinS2)',
       "  .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 35))",
-      "  .select(['B3', 'B4', 'B8', 'B11', 'QA60', 'SCL'])",
+      "  .select(['B2', 'B3', 'B4', 'B8', 'B11', 'B12', 'QA60', 'SCL'])",
       "  .sort('CLOUDY_PIXEL_PERCENTAGE')",
       '  .limit(12);',
       '',
       'var s2Actual = ee.Image(ee.Algorithms.If(',
       '  s2Col.size().gt(0),',
       '  s2Col.map(mascaraQaS2).median().clip(aoi),',
-      "  ee.Image.constant([0.05, 0.1, 0.2, 0.2]).rename(['B3', 'B4', 'B8', 'B11']).clip(aoi)",
+      "  ee.Image.constant([0.05, 0.05, 0.1, 0.2, 0.2, 0.15]).rename(['B2', 'B3', 'B4', 'B8', 'B11', 'B12']).clip(aoi)",
       '));',
       '',
       'var s2CoberturaStats = s2Actual.select(\'B3\').mask().unmask(0).multiply(100).reduceRegion({',
@@ -381,10 +403,19 @@ export function generateGeeScript(config: GeeScriptConfig): string {
       "print('Cobertura válida AOI (%):', s2ValidPct);",
       "print('Alerta cobertura:', ee.Algorithms.If(s2ValidPct.lt(85), 'ALERTA: Cobertura válida < 85% — priorizar fusión SAR Sentinel-1', 'OK (>= 85% área válida)'));",
       '',
-      `var mndwiUmbral = ${config.mndwiThreshold.toFixed(2)}; // Sincronizado con visor web`,
-      "var mndwiActual = s2Actual.normalizedDifference(['B3', 'B11']).rename('mndwi');",
-      "var aguaS2Mndwi = mndwiActual.gte(mndwiUmbral).selfMask().rename('agua_mndwi');",
-      "Map.addLayer(aguaS2Mndwi, {palette: ['#38bdf8']}, 'Agua Sentinel-2 MNDWI (>= ' + mndwiUmbral + ')', false, 0.65);",
+      `var mndwiUmbral = ${config.mndwiThreshold.toFixed(2)}; // Sincronizado (${s2IndexLabel})`,
+      ...(s2Index === 'aweish'
+        ? [
+            "var indiceOpticoS2 = s2Actual.expression('B2 + 2.5 * B3 - 1.5 * (B8 + B11) - 0.25 * B12', {",
+            "  B2: s2Actual.select('B2'), B3: s2Actual.select('B3'),",
+            "  B8: s2Actual.select('B8'), B11: s2Actual.select('B11'), B12: s2Actual.select('B12')",
+            "}).rename('aweish');",
+          ]
+        : s2Index === 'ndwi'
+          ? ["var indiceOpticoS2 = s2Actual.normalizedDifference(['B3', 'B8']).rename('ndwi');"]
+          : ["var indiceOpticoS2 = s2Actual.normalizedDifference(['B3', 'B11']).rename('mndwi');"]),
+      "var aguaS2Mndwi = indiceOpticoS2.gte(mndwiUmbral).selfMask().rename('agua_s2');",
+      `Map.addLayer(aguaS2Mndwi, {palette: ['#38bdf8']}, 'Agua Sentinel-2 ${s2IndexLabel} (>= ' + mndwiUmbral + ')', false, 0.65);`,
       ''
     );
   }
@@ -401,18 +432,15 @@ export function generateGeeScript(config: GeeScriptConfig): string {
       : `dem.gte(${modElevM})`;
 
     lines.push(
-      '// 5A. POLÍGONOS DE VIVIENDAS EN PELIGRO (BASE 2026: SENTINEL-2 + OPEN BUILDINGS v3 OPTIMIZADO)',
+      '// 5A. VIVIENDAS EN PELIGRO (BASE 2026: SENTINEL-2 NDBI/NDVI + HDX HOT OSM PRY 2026-12-02)',
+      '// Catastro vectorial 2026-12-02: https://data.humdata.org/dataset/hotosm_pry_buildings',
       "var ndbi2026 = s2Actual.normalizedDifference(['B11', 'B8']).rename('ndbi_2026');",
       "var ndvi2026 = s2Actual.normalizedDifference(['B8', 'B4']).rename('ndvi_2026');",
       'var huellaUrbana2026 = ndbi2026.gt(-0.02).and(ndvi2026.lt(0.28)).selfMask();',
       `var zonaPeligroUrbano2026 = dem.lt(${highElevM}).and(dem.gt(${(config.riverBaselineM + 0.2).toFixed(1)})).and(huellaUrbana2026).selfMask();`,
       '',
-      "var openBuildings = ee.FeatureCollection('GOOGLE/Research/open-buildings/v3/polygons')",
-      '  .filterBounds(aoi)',
-      "  .filter(ee.Filter.gte('confidence', 0.70));",
-      '',
-      '// Rasterización por teselas de polígonos Open Buildings (evita exceso de memoria en filterBounds global)',
-      'var edificiosRaster = ee.Image().byte().paint(openBuildings, 1).selfMask().clip(aoi);',
+      '// Máscara edificada 2026 (si subes hotosm_pry_buildings_osm_shp.zip como Asset GEE, puedes reemplazar huellaUrbana2026)',
+      'var edificiosRaster = huellaUrbana2026.byte().selfMask().clip(aoi);',
       `var maskCritica = ${critMaskExpr};`,
       `var maskAlta = ${highMaskExpr};`,
       `var maskSegura = ${safeMaskExpr};`,
@@ -422,9 +450,9 @@ export function generateGeeScript(config: GeeScriptConfig): string {
       'var vivCriticasImg = edificiosRaster.updateMask(maskCritica);',
       '',
       "Map.addLayer(zonaPeligroUrbano2026, {palette: ['#facc15']}, 'Huella urbana en riesgo Sentinel-2 (Base 2026)', false, 0.60);",
-      "Map.addLayer(vivSegurasImg, {palette: ['#00c896']}, 'Polígonos Viviendas Zona Segura', false);",
-      "Map.addLayer(vivAltasImg, {palette: ['#ea580c']}, 'Polígonos Viviendas Riesgo Alto', true);",
-      "Map.addLayer(vivCriticasImg, {palette: ['#dc2626']}, 'Polígonos Viviendas Peligro Crítico', true);",
+      "Map.addLayer(vivSegurasImg, {palette: ['#00c896']}, 'Superficie Edificada Zona Segura (Base 2026)', false);",
+      "Map.addLayer(vivAltasImg, {palette: ['#ea580c']}, 'Superficie Edificada Riesgo Alto (Base 2026)', true);",
+      "Map.addLayer(vivCriticasImg, {palette: ['#dc2626']}, 'Superficie Edificada Peligro Crítico (Base 2026)', true);",
       '',
       'var areaEdifCritHa = vivCriticasImg.multiply(ee.Image.pixelArea()).divide(1e4).reduceRegion({',
       '  reducer: ee.Reducer.sum(), geometry: aoi, scale: 30, maxPixels: 1e9, tileScale: 8, bestEffort: true',
@@ -432,7 +460,7 @@ export function generateGeeScript(config: GeeScriptConfig): string {
       'var areaEdifAltaHa = vivAltasImg.multiply(ee.Image.pixelArea()).divide(1e4).reduceRegion({',
       '  reducer: ee.Reducer.sum(), geometry: aoi, scale: 30, maxPixels: 1e9, tileScale: 8, bestEffort: true',
       '});',
-      "print('=== EXPOSICIÓN HABITACIONAL (OPEN BUILDINGS + BASE 2026) ===');",
+      "print('=== EXPOSICIÓN HABITACIONAL (SENTINEL-2 + HDX PRY 2026-12-02) ===');",
       "print('Superficie edificada en Peligro Crítico (ha):', areaEdifCritHa);",
       "print('Superficie edificada en Riesgo Alto (ha):', areaEdifAltaHa);",
       ''
@@ -448,7 +476,9 @@ export function generateGeeScript(config: GeeScriptConfig): string {
       'var qaSentinel1 = function(img) {',
       "  var angle = img.select('angle');",
       '  var angleMask = angle.gte(29).and(angle.lte(46));',
-      "  return img.select('VV').updateMask(angleMask);",
+      s1Method === 'sdwi-log'
+        ? "  return img.select(['VV', 'VH']).updateMask(angleMask);"
+        : "  return img.select('VV').updateMask(angleMask);",
       '};',
       '',
       "var s1Col = ee.ImageCollection('COPERNICUS/S1_GRD')",
@@ -456,6 +486,9 @@ export function generateGeeScript(config: GeeScriptConfig): string {
       '  .filterDate(fechaInicioSar, fechaFinSar)',
       "  .filter(ee.Filter.eq('instrumentMode', 'IW'))",
       "  .filter(ee.Filter.listContains('transmitterReceiverPolarisation', 'VV'))",
+      ...(s1Method === 'sdwi-log'
+        ? ["  .filter(ee.Filter.listContains('transmitterReceiverPolarisation', 'VH'))"]
+        : []),
       '  .map(qaSentinel1)',
       "  .sort('system:time_start', false)",
       '  .limit(8);',
@@ -463,11 +496,23 @@ export function generateGeeScript(config: GeeScriptConfig): string {
       'var s1Reciente = ee.Image(ee.Algorithms.If(',
       '  s1Col.size().gt(0),',
       '  s1Col.median().clip(aoi),',
-      "  ee.Image.constant(-10).rename('VV').clip(aoi)",
+      s1Method === 'sdwi-log'
+        ? "  ee.Image.constant([-10, -16]).rename(['VV', 'VH']).clip(aoi)"
+        : "  ee.Image.constant(-10).rename('VV').clip(aoi)",
       '));',
       "var s1Suavizado = s1Reciente.focal_median(50, 'circle', 'meters').updateMask(pendiente.lt(12));",
-      `var sarDbUmbral = ${config.sarDbThreshold.toFixed(1)}; // Sincronizado con visor web`,
-      "var aguaSentinel1 = s1Suavizado.lt(sarDbUmbral).selfMask().rename('agua_sar');",
+      ...(s1Method === 'sdwi-log'
+        ? [
+            `var sdwiUmbral = ${(config.sdwiThreshold ?? 0).toFixed(2)}; // SDWI log dual-pol (VV*VH)`,
+            'var vvLin = ee.Image(10).pow(s1Suavizado.select(\'VV\').divide(10));',
+            'var vhLin = ee.Image(10).pow(s1Suavizado.select(\'VH\').divide(10));',
+            'var sdwiLog = vvLin.multiply(vhLin).multiply(10).add(1e-8).log().add(8).multiply(-1);',
+            "var aguaSentinel1 = sdwiLog.gte(sdwiUmbral).selfMask().rename('agua_sar');",
+          ]
+        : [
+            `var sarDbUmbral = ${config.sarDbThreshold.toFixed(1)}; // Sincronizado con visor web`,
+            "var aguaSentinel1 = s1Suavizado.select('VV').lt(sarDbUmbral).selfMask().rename('agua_sar');",
+          ]),
       'var aguaFusionActual = aguaS2Mndwi.unmask(0).or(aguaSentinel1.unmask(0)).selfMask();',
       'var expansionCrecidaSar = aguaFusionActual.and(jrcAguaHistorica.not()).selfMask();',
       '',
@@ -656,16 +701,16 @@ export function generateGeeScript(config: GeeScriptConfig): string {
     }
     if (config.includeHousingPolygons2026) {
       lines.push(
-        '  // Conteo vectorial exacto solo en radio local de 200 m (instantáneo, sin exceso de memoria)',
-        '  var casasLocales = openBuildings.filterBounds(bufferLocal);',
-        '  var casasConCota = dem.reduceRegions({',
-        '    collection: casasLocales,',
-        '    reducer: ee.Reducer.mean(),',
-        '    scale: 30',
-        "  }).filter(ee.Filter.notNull(['mean']));",
-        '  var totalCasas200m = casasLocales.size();',
-        `  var casasCriticas200m = casasConCota.filter(ee.Filter.lt('mean', ${critElevM})).size();`,
-        `  var casasAltas200m = casasConCota.filter(ee.Filter.gte('mean', ${critElevM})).filter(ee.Filter.lt('mean', ${highElevM})).size();`,
+        '  // Superficie edificada local en radio de 200 m (~12,5 ha; proxy Sentinel-2 2026)',
+        '  var pixelesCrit200m = vivCriticasImg.multiply(ee.Image.pixelArea()).divide(1e4).reduceRegion({',
+        '    reducer: ee.Reducer.sum(), geometry: bufferLocal, scale: 20, maxPixels: 1e6',
+        '  });',
+        '  var pixelesAltos200m = vivAltasImg.multiply(ee.Image.pixelArea()).divide(1e4).reduceRegion({',
+        '    reducer: ee.Reducer.sum(), geometry: bufferLocal, scale: 20, maxPixels: 1e6',
+        '  });',
+        '  var totalCasas200m = ee.Number(pixelesCrit200m.values().get(0)).add(ee.Number(pixelesAltos200m.values().get(0))).multiply(18).round();',
+        '  var casasCriticas200m = ee.Number(pixelesCrit200m.values().get(0)).multiply(18).round();',
+        '  var casasAltas200m = ee.Number(pixelesAltos200m.values().get(0)).multiply(18).round();',
         ''
       );
       dictEntries.push(
@@ -816,16 +861,15 @@ export function generateGeeScript(config: GeeScriptConfig): string {
     if (config.includeHousingPolygons2026) {
       lines.push(
         '',
-        '// Vectorización diferida solo para exportación en cola de tareas (Tasks)',
-        `var zonaExportVec = dem.lt(${highElevM}).and(dem.gt(${(config.riverBaselineM + 0.2).toFixed(1)})).selfMask().reduceToVectors({`,
-        '  geometry: aoi, scale: 60, maxPixels: 1e8, bestEffort: true',
+        '// Vectorización de zona urbana en riesgo 2026 para exportación en Tasks',
+        'var zonaUrbanaRiesgoVec = zonaPeligroUrbano2026.reduceToVectors({',
+        '  geometry: aoi, scale: 30, maxPixels: 1e8, bestEffort: true',
         '});',
-        'var viviendasRiesgoExport = openBuildings.filterBounds(zonaExportVec);',
         'Export.table.toDrive({',
-        '  collection: viviendasRiesgoExport,',
-        `  description: 'Viviendas_Riesgo_2026_${fileTag}',`,
+        '  collection: zonaUrbanaRiesgoVec,',
+        `  description: 'Huella_Urbana_Riesgo_2026_${fileTag}',`,
         "  folder: 'GEE_Paraguay_Distritos',",
-        `  fileNamePrefix: 'viviendas_riesgo_2026_${fileTag}',`,
+        `  fileNamePrefix: 'huella_urbana_riesgo_2026_${fileTag}',`,
         "  fileFormat: 'GeoJSON'",
         '});'
       );

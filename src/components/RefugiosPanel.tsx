@@ -61,33 +61,33 @@ function getZoneStyles(status: ShelterZoneStatus): {
     case 'segura':
       return {
         color: '#059669',
-        textClass: 'text-emerald-800',
-        bgClass: 'bg-emerald-50',
-        borderClass: 'border-emerald-200',
+        textClass: 'text-emerald-800 dark:text-emerald-300',
+        bgClass: 'bg-emerald-50 dark:bg-emerald-950/50',
+        borderClass: 'border-emerald-200 dark:border-emerald-900/70',
         label: 'Zona Segura',
       };
     case 'riesgosa':
       return {
         color: '#d97706',
-        textClass: 'text-amber-800',
-        bgClass: 'bg-amber-50',
-        borderClass: 'border-amber-200',
+        textClass: 'text-amber-800 dark:text-amber-300',
+        bgClass: 'bg-amber-50 dark:bg-amber-950/50',
+        borderClass: 'border-amber-200 dark:border-amber-900/70',
         label: 'Zona Riesgosa',
       };
     case 'critica':
       return {
         color: '#dc2626',
-        textClass: 'text-red-800',
-        bgClass: 'bg-red-50',
-        borderClass: 'border-red-200',
+        textClass: 'text-red-800 dark:text-red-300',
+        bgClass: 'bg-red-50 dark:bg-red-950/50',
+        borderClass: 'border-red-200 dark:border-red-900/70',
         label: 'Zona Crítica',
       };
     default:
       return {
         color: '#64748b',
-        textClass: 'text-slate-700',
-        bgClass: 'bg-slate-100',
-        borderClass: 'border-slate-300',
+        textClass: 'text-slate-700 dark:text-slate-300',
+        bgClass: 'bg-slate-100 dark:bg-slate-800',
+        borderClass: 'border-slate-300 dark:border-slate-700',
         label: 'Sin coordenadas',
       };
   }
@@ -101,15 +101,15 @@ function ZoneIcon({
   className?: string;
 }) {
   if (status === 'segura') {
-    return <ShieldCheck className={`${className} text-emerald-700`} aria-hidden="true" />;
+    return <ShieldCheck className={`${className} text-emerald-700 dark:text-emerald-400`} aria-hidden="true" />;
   }
   if (status === 'riesgosa') {
-    return <AlertTriangle className={`${className} text-amber-700`} aria-hidden="true" />;
+    return <AlertTriangle className={`${className} text-amber-700 dark:text-amber-400`} aria-hidden="true" />;
   }
   if (status === 'critica') {
-    return <AlertOctagon className={`${className} text-red-700`} aria-hidden="true" />;
+    return <AlertOctagon className={`${className} text-red-700 dark:text-red-400`} aria-hidden="true" />;
   }
-  return <HelpCircle className={`${className} text-slate-500`} aria-hidden="true" />;
+  return <HelpCircle className={`${className} text-slate-500 dark:text-slate-400`} aria-hidden="true" />;
 }
 
 export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
@@ -459,14 +459,14 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
             : '';
 
       const popupHtml = `
-        <div style="font-family: 'Plus Jakarta Sans', sans-serif; min-width: 230px; font-size: 12px; color: #0f172a;">
-          <div style="font-weight: 700; font-size: 13px; margin-bottom: 4px;">
-            ${s.externalId ? `<span style="color:#64748b;font-family:monospace;font-size:11px;">${s.externalId}</span> ` : ''}${s.name.replace(/</g, '&lt;')}
+        <div class="map-popup-root" style="min-width: 230px;">
+          <div class="map-popup-title" style="font-size: 13px; margin-bottom: 4px;">
+            ${s.externalId ? `<span class="map-popup-id">${s.externalId}</span> ` : ''}${s.name.replace(/</g, '&lt;')}
           </div>
           <div style="display:inline-block; padding: 2px 7px; border-radius: 4px; font-weight: 600; font-size: 11px; color: #fff; background:${style.color}; margin-bottom: 6px;">
             ${s.zoneLabel}${s.iriScore !== null ? ` · IRI ${s.iriScore}/100` : ''}
           </div>
-          <div style="color: #475569; line-height: 1.45;">
+          <div class="map-popup-meta">
             <div><strong>Zona / Sector:</strong> ${(s.neighborhood || s.groupName || s.nearestDistrictName).replace(/</g, '&lt;')}</div>
             <div><strong>Cota SRTM:</strong> ${elevText} (${heightText})</div>
             ${capDisplay ? `<div><strong>Capacidad:</strong> ${capDisplay}</div>` : ''}
@@ -475,8 +475,8 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
           </div>
           ${
             s.googleMapsUrl
-              ? `<div style="margin-top: 8px; padding-top: 6px; border-top: 1px solid #e2e8f0;">
-                  <a href="${s.googleMapsUrl.replace(/"/g, '&quot;')}" target="_blank" rel="noreferrer" style="color: #0369a1; font-weight: 600; text-decoration: none;">
+              ? `<div class="map-popup-divider">
+                  <a href="${s.googleMapsUrl.replace(/"/g, '&quot;')}" target="_blank" rel="noreferrer" class="map-popup-link">
                     Abrir en Google Maps ↗
                   </a>
                 </div>`
@@ -606,13 +606,13 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
   return (
     <div className="space-y-5">
       {/* Header + Live Sync */}
-      <section className="border border-slate-200 bg-white rounded-lg p-5 space-y-4">
+      <section className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-bold text-slate-900">
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Red de Refugios y Albergues · Verificación de Zonas de Riesgo
             </h2>
-            <p className="text-xs text-slate-600 mt-1 max-w-3xl">
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 max-w-3xl">
               Conectado en tiempo real a la matriz oficial de refugios. Cada ubicación de Google Maps se cruza con elevación SRTM y la cota del río para clasificarla en Zona Segura, Zona Riesgosa o Zona Crítica.
             </p>
           </div>
@@ -621,7 +621,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
             <button
               type="button"
               onClick={() => setShowManualForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               Agregar punto
@@ -630,26 +630,26 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
         </div>
 
         {/* Static Real-Time Sync Bar (Source hidden server-side) */}
-        <div className="border border-sky-200 bg-sky-50/60 rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="border border-sky-200 dark:border-sky-900/70 bg-sky-50/60 dark:bg-sky-950/35 rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
-              <ShieldCheck className="w-4 h-4 text-sky-700" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+              <ShieldCheck className="w-4 h-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
               Fuente oficial conectada en tiempo real
             </span>
             {lastSyncedAt && (
-              <span className="font-mono text-[11px] text-slate-600 tabular-nums">
+              <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
                 · Última act.: {lastSyncedAt}
               </span>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer text-xs text-slate-700">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
               <input
                 type="checkbox"
                 checked={autoSyncEnabled}
                 onChange={(e) => onAutoSyncEnabledChange(e.target.checked)}
-                className="rounded border-slate-300 accent-sky-700"
+                className="rounded border-slate-300 dark:border-slate-600 accent-sky-700"
               />
               <span>Auto-actualizar cada 60 s</span>
             </label>
@@ -669,19 +669,19 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
         </div>
 
         {activeError && (
-          <div className="border border-red-200 bg-red-50 text-red-800 rounded-md px-3.5 py-2.5 text-xs flex items-center gap-2">
+          <div className="border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200 rounded-md px-3.5 py-2.5 text-xs flex items-center gap-2">
             <AlertOctagon className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{activeError}</span>
           </div>
         )}
         {activeNotice && (
-          <div className="border border-emerald-200 bg-emerald-50 text-emerald-900 rounded-md px-3.5 py-2.5 text-xs flex items-center justify-between gap-2">
+          <div className="border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 rounded-md px-3.5 py-2.5 text-xs flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" aria-hidden="true" />
               {activeNotice}
             </span>
             {srtmLoading && (
-              <span className="font-mono text-[11px] text-emerald-700">
+              <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
                 Calculando cotas SRTM...
               </span>
             )}
@@ -692,14 +692,14 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
         {showManualForm && (
           <form
             onSubmit={handleAddManualShelter}
-            className="border border-slate-200 bg-slate-50 rounded-md p-4 space-y-3 text-xs"
+            className="border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 rounded-md p-4 space-y-3 text-xs"
           >
-            <div className="font-semibold text-slate-900">
+            <div className="font-semibold text-slate-900 dark:text-slate-100">
               Agregar punto de refugio manualmente
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
                   Nombre del refugio *
                 </label>
                 <input
@@ -708,11 +708,11 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   value={manualName}
                   onChange={(e) => setManualName(e.target.value)}
                   placeholder="Ej. Escuela Básica N° 12"
-                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                  className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded"
                 />
               </div>
               <div className="md:col-span-2">
-                <label className="block text-[11px] text-slate-600 mb-1">
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
                   Enlace de Google Maps o Coordenadas (lat, lon) *
                 </label>
                 <input
@@ -721,11 +721,11 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   value={manualLocationInput}
                   onChange={(e) => setManualLocationInput(e.target.value)}
                   placeholder="https://maps.app.goo.gl/... o -25.284, -57.635"
-                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                  className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded font-mono"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
                   Propietario / Tipo
                 </label>
                 <input
@@ -733,11 +733,11 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   value={manualType}
                   onChange={(e) => setManualType(e.target.value)}
                   placeholder="Municipalidad / Polideportivo"
-                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                  className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
                   Zona / Barrio
                 </label>
                 <input
@@ -745,12 +745,12 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   value={manualNeighborhood}
                   onChange={(e) => setManualNeighborhood(e.target.value)}
                   placeholder="Ej. NORTE - Tablada"
-                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                  className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[11px] text-slate-600 mb-1">
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
                     Familias
                   </label>
                   <input
@@ -759,11 +759,11 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                     value={manualCapacity}
                     onChange={(e) => setManualCapacity(e.target.value)}
                     placeholder="50"
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                    className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-600 mb-1">
+                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">
                     Contacto / Tel.
                   </label>
                   <input
@@ -771,7 +771,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                     value={manualContact}
                     onChange={(e) => setManualContact(e.target.value)}
                     placeholder="0981..."
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded"
+                    className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded"
                   />
                 </div>
               </div>
@@ -780,7 +780,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setShowManualForm(false)}
-                className="px-3 py-1.5 text-slate-600 hover:text-slate-900 cursor-pointer"
+                className="px-3 py-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 cursor-pointer"
               >
                 Cancelar
               </button>
@@ -798,11 +798,11 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
 
       {/* 4-Column Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="border border-slate-200 bg-white rounded-lg px-4 py-3">
-          <div className="text-xs text-slate-500">Total Refugios</div>
-          <div className="text-xl font-mono tabular-nums font-bold text-slate-900 mt-1">
+        <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
+          <div className="text-xs text-slate-500 dark:text-slate-400">Total Refugios</div>
+          <div className="text-xl font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100 mt-1">
             {stats.total}
-            <span className="text-xs font-normal text-slate-500 ml-2">
+            <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-2">
               {stats.totalFamilies > 0
                 ? `${stats.totalFamilies.toLocaleString('es-PY')} fam.`
                 : stats.totalPeople > 0
@@ -812,14 +812,14 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
           </div>
         </div>
 
-        <div className="border border-emerald-200 bg-white rounded-lg px-4 py-3">
-          <div className="text-xs font-medium text-emerald-800 inline-flex items-center gap-1.5">
+        <div className="border border-emerald-200 dark:border-emerald-900/70 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
+          <div className="text-xs font-medium text-emerald-800 dark:text-emerald-400 inline-flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             Zona Segura
           </div>
-          <div className="text-xl font-mono tabular-nums font-bold text-emerald-700 mt-1">
+          <div className="text-xl font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400 mt-1">
             {stats.segura}
-            <span className="text-xs font-normal text-slate-500 ml-2">
+            <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-2">
               {stats.safeFamilies > 0
                 ? `${stats.safeFamilies.toLocaleString('es-PY')} fam.`
                 : stats.safePeople > 0
@@ -829,14 +829,14 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
           </div>
         </div>
 
-        <div className="border border-amber-200 bg-white rounded-lg px-4 py-3">
-          <div className="text-xs font-medium text-amber-800 inline-flex items-center gap-1.5">
+        <div className="border border-amber-200 dark:border-amber-900/70 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
+          <div className="text-xs font-medium text-amber-800 dark:text-amber-400 inline-flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
             Zona Riesgosa
           </div>
-          <div className="text-xl font-mono tabular-nums font-bold text-amber-700 mt-1">
+          <div className="text-xl font-mono tabular-nums font-bold text-amber-700 dark:text-amber-400 mt-1">
             {stats.riesgosa}
-            <span className="text-xs font-normal text-slate-500 ml-2">
+            <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-2">
               {stats.riskyFamilies > 0
                 ? `${stats.riskyFamilies.toLocaleString('es-PY')} fam.`
                 : stats.riskyPeople > 0
@@ -846,14 +846,14 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
           </div>
         </div>
 
-        <div className="border border-red-200 bg-white rounded-lg px-4 py-3">
-          <div className="text-xs font-medium text-red-800 inline-flex items-center gap-1.5">
+        <div className="border border-red-200 dark:border-red-900/70 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
+          <div className="text-xs font-medium text-red-800 dark:text-red-400 inline-flex items-center gap-1.5">
             <AlertOctagon className="w-3.5 h-3.5" aria-hidden="true" />
             Zona Crítica
           </div>
-          <div className="text-xl font-mono tabular-nums font-bold text-red-700 mt-1">
+          <div className="text-xl font-mono tabular-nums font-bold text-red-700 dark:text-red-400 mt-1">
             {stats.critica}
-            <span className="text-xs font-normal text-slate-500 ml-2">
+            <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-2">
               {stats.criticalFamilies > 0
                 ? `${stats.criticalFamilies.toLocaleString('es-PY')} fam.`
                 : stats.criticalPeople > 0
@@ -865,20 +865,20 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
       </div>
 
       {/* Interactive Map */}
-      <section className="border border-slate-200 bg-white rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+      <section className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-semibold text-slate-800">
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
               Criterio de evaluación hídrica:
             </span>
-            <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/80 rounded-md">
+            <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/80 dark:bg-slate-800 rounded-md">
               <button
                 type="button"
                 onClick={() => onBaselineModeChange('nearest-district')}
                 className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors ${
                   baselineMode === 'nearest-district'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 Cota local de cada distrito
@@ -888,8 +888,8 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                 onClick={() => onBaselineModeChange('active-viewer')}
                 className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors ${
                   baselineMode === 'active-viewer'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 Simular cota visor ({riverBaselineM.toFixed(1)} m)
@@ -898,7 +898,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/80 rounded-md">
+            <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/80 dark:bg-slate-800 rounded-md">
               {(
                 [
                   {id: 'satellite', label: 'Satélite'},
@@ -911,8 +911,8 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   onClick={() => setMapStyle(layer.id)}
                   className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors ${
                     mapStyle === layer.id
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
                   {layer.label}
@@ -923,7 +923,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
             <button
               type="button"
               onClick={() => fitMapToShelters(filteredShelters)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded cursor-pointer"
             >
               <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
               Centrar puntos
@@ -932,23 +932,23 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
         </div>
 
         <div className="relative">
-          <div ref={mapContainerRef} className="w-full h-[400px] z-0" />
-          <div className="px-4 py-2 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-600">
+          <div ref={mapContainerRef} className="w-full h-[400px] bg-slate-100 dark:bg-slate-950 z-0" />
+          <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-600 dark:text-slate-400">
             <div className="flex flex-wrap items-center gap-4">
-              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
+              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800 dark:text-emerald-400">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
                 Zona Segura (&ge; +18 m s/río, IRI &lt; 28)
               </span>
-              <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
+              <span className="inline-flex items-center gap-1.5 font-medium text-amber-800 dark:text-amber-400">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block" />
                 Zona Riesgosa (+6 a +18 m s/río, IRI 28–71)
               </span>
-              <span className="inline-flex items-center gap-1.5 font-medium text-red-800">
+              <span className="inline-flex items-center gap-1.5 font-medium text-red-800 dark:text-red-400">
                 <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" />
                 Zona Crítica (&lt; +6 m s/río o IRI &ge; 72)
               </span>
             </div>
-            <span className="font-mono text-slate-500">
+            <span className="font-mono text-slate-500 dark:text-slate-400">
               Elevación real: AWS Terrarium SRTM · {stats.sinCoords > 0 ? `${stats.sinCoords} refugios sin enlace Maps` : 'Todos georreferenciados'}
             </span>
           </div>
@@ -956,10 +956,10 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
       </section>
 
       {/* Organized Shelter Directory */}
-      <section className="border border-slate-200 bg-white rounded-lg overflow-hidden">
-        <div className="p-4 border-b border-slate-200 space-y-3">
+      <section className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden">
+        <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-md">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md">
               {(
                 [
                   {id: 'all', label: `Todos (${stats.total})`},
@@ -982,8 +982,8 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   onClick={() => setZoneFilter(tab.id)}
                   className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
                     zoneFilter === tab.id
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
                   {tab.label}
@@ -994,7 +994,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <div className="relative flex-1 min-w-[200px]">
                 <Search
-                  className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"
+                  className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2"
                   aria-hidden="true"
                 />
                 <input
@@ -1002,7 +1002,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Buscar ID, refugio, zona, contacto..."
-                  className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-md text-xs focus:outline-none focus:ring-2 focus:ring-sky-600"
+                  className="w-full pl-8 pr-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md text-xs focus:outline-none focus:ring-2 focus:ring-sky-600"
                 />
               </div>
 
@@ -1011,7 +1011,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   aria-label="Filtrar por grupo"
                   value={groupFilter}
                   onChange={(e) => setGroupFilter(e.target.value)}
-                  className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-md text-xs"
+                  className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md text-xs"
                 >
                   <option value="Todos">Todos los sectores</option>
                   {availableGroups.map((g) => (
@@ -1026,7 +1026,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                 aria-label="Agrupar lista"
                 value={groupMode}
                 onChange={(e) => setGroupMode(e.target.value as GroupMode)}
-                className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-md text-xs"
+                className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md text-xs"
               >
                 <option value="zone">Agrupar por Zona (Crítica / Riesgosa / Segura)</option>
                 {availableGroups.length > 0 && (
@@ -1040,7 +1040,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                 aria-label="Ordenar refugios"
                 value={sortMode}
                 onChange={(e) => setSortMode(e.target.value as SortMode)}
-                className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-md text-xs"
+                className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md text-xs"
               >
                 <option value="risk-desc">Mayor riesgo primero</option>
                 <option value="risk-asc">Más seguros primero</option>
@@ -1053,22 +1053,22 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
 
         {filteredShelters.length === 0 ? (
           <div className="p-10 text-center space-y-2">
-            <ShieldAlert className="w-7 h-7 text-slate-400 mx-auto" aria-hidden="true" />
-            <div className="text-sm font-semibold text-slate-800">
+            <ShieldAlert className="w-7 h-7 text-slate-400 dark:text-slate-500 mx-auto" aria-hidden="true" />
+            <div className="text-sm font-semibold text-slate-800 dark:text-slate-200">
               {sheetSyncing
                 ? 'Descargando y georreferenciando refugios desde Google Sheets...'
                 : evaluatedShelters.length === 0
                   ? 'Aún no hay refugios cargados'
                   : 'No hay refugios que coincidan con el filtro actual'}
             </div>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
               {sheetSyncing
                 ? 'Estamos resolviendo los enlaces de Google Maps y calculando las cotas SRTM de cada punto.'
                 : 'Haz clic en "Sincronizar ahora" o ajusta los filtros de búsqueda.'}
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-200">
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
             {groupedSections.map((group) => {
               const headerStyles = group.status
                 ? getZoneStyles(group.status)
@@ -1085,10 +1085,10 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
               return (
                 <div key={group.key}>
                   <div
-                    className={`px-4 py-2.5 text-xs font-semibold flex items-center justify-between border-b border-slate-200 ${
+                    className={`px-4 py-2.5 text-xs font-semibold flex items-center justify-between border-b border-slate-200 dark:border-slate-800 ${
                       headerStyles
                         ? `${headerStyles.bgClass} ${headerStyles.textClass}`
-                        : 'bg-slate-50 text-slate-800'
+                        : 'bg-slate-50 dark:bg-slate-800/60 text-slate-800 dark:text-slate-200'
                     }`}
                   >
                     <span className="inline-flex items-center gap-2">
@@ -1107,7 +1107,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 text-slate-500 bg-slate-50/60">
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-slate-950/40">
                           <th className="py-2.5 px-4 font-medium">Refugio / ID</th>
                           <th className="py-2.5 px-3 font-medium">Sector / Zona</th>
                           <th className="py-2.5 px-3 font-medium text-right">Cota SRTM</th>
@@ -1117,7 +1117,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                           <th className="py-2.5 px-4 font-medium text-right">Acciones</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200">
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                         {group.items.map((s) => {
                           const st = getZoneStyles(s.zoneStatus);
                           const isSelected = s.id === selectedShelterId;
@@ -1126,37 +1126,39 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                               key={s.id}
                               onClick={() => focusShelterOnMap(s)}
                               className={`cursor-pointer transition-colors ${
-                                isSelected ? 'bg-sky-50/70' : 'hover:bg-slate-50/80'
+                                isSelected
+                                  ? 'bg-sky-50/70 dark:bg-sky-950/40'
+                                  : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
                               }`}
                             >
                               <td className="py-2.5 px-4 max-w-[290px]">
-                                <div className="font-semibold text-slate-900 truncate">
+                                <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
                                   {s.externalId && (
-                                    <span className="font-mono text-[11px] text-slate-500 mr-1.5">
+                                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 mr-1.5">
                                       {s.externalId}
                                     </span>
                                   )}
                                   {s.name}
                                 </div>
-                                <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                                   {[s.type, s.geoStatus].filter(Boolean).join(' · ')}
                                 </div>
                               </td>
 
                               <td className="py-2.5 px-3 max-w-[230px]">
-                                <div className="font-medium text-slate-800 truncate">
+                                <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
                                   {s.neighborhood || s.nearestDistrictName}
                                 </div>
-                                <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
+                                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                                   {s.lat !== null && s.lon !== null
                                     ? `${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`
                                     : 'Sin enlace Maps'}
                                 </div>
                               </td>
 
-                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
                                 {s.elevM !== null ? `${s.elevM.toFixed(1)} m` : 'S/D'}
-                                <div className="text-[10px] text-slate-400">
+                                <div className="text-[10px] text-slate-400 dark:text-slate-500">
                                   {s.elevationSource}
                                 </div>
                               </td>
@@ -1168,9 +1170,9 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                                     {s.heightAboveRiverM.toFixed(1)} m
                                   </span>
                                 ) : (
-                                  <span className="text-slate-400">S/D</span>
+                                  <span className="text-slate-400 dark:text-slate-500">S/D</span>
                                 )}
-                                <div className="text-[10px] text-slate-400">
+                                <div className="text-[10px] text-slate-400 dark:text-slate-500">
                                   base {s.appliedRiverBaselineM.toFixed(1)} m
                                 </div>
                               </td>
@@ -1182,7 +1184,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                                   <ZoneIcon status={s.zoneStatus} />
                                   <span>{s.zoneLabel}</span>
                                 </div>
-                                <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
                                   {s.iriScore !== null
                                     ? `IRI ${s.iriScore}/100 (${s.floodRiskLevel})`
                                     : 'Requiere enlace Maps'}
@@ -1191,21 +1193,21 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
 
                               <td className="py-2.5 px-3 text-right font-mono tabular-nums max-w-[170px]">
                                 {s.capacityFamilies !== null ? (
-                                  <span className="inline-flex items-center gap-1 font-semibold text-slate-800 whitespace-nowrap">
-                                    <Users className="w-3 h-3 text-slate-400" aria-hidden="true" />
+                                  <span className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                                    <Users className="w-3 h-3 text-slate-400 dark:text-slate-500" aria-hidden="true" />
                                     {s.capacityFamilies.toLocaleString('es-PY')} fam.
                                   </span>
                                 ) : s.capacityPeople !== null ? (
-                                  <span className="inline-flex items-center gap-1 font-semibold text-slate-800 whitespace-nowrap">
-                                    <Users className="w-3 h-3 text-slate-400" aria-hidden="true" />
+                                  <span className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                                    <Users className="w-3 h-3 text-slate-400 dark:text-slate-500" aria-hidden="true" />
                                     {s.capacityPeople.toLocaleString('es-PY')} pers.
                                   </span>
                                 ) : (
-                                  <span className="text-slate-400">—</span>
+                                  <span className="text-slate-400 dark:text-slate-500">—</span>
                                 )}
                                 {s.contactPhone && (
                                   <div
-                                    className="text-[10px] text-slate-500 font-sans truncate"
+                                    className="text-[10px] text-slate-500 dark:text-slate-400 font-sans truncate"
                                     title={s.contactPhone}
                                   >
                                     {s.contactPhone}
@@ -1223,7 +1225,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                                       type="button"
                                       onClick={() => focusShelterOnMap(s)}
                                       title="Centrar en el mapa"
-                                      className="p-1.5 text-slate-600 hover:text-sky-700 hover:bg-sky-50 rounded cursor-pointer"
+                                      className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-sky-700 dark:hover:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/60 rounded cursor-pointer"
                                     >
                                       <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
                                     </button>
@@ -1234,7 +1236,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                                       target="_blank"
                                       rel="noreferrer"
                                       title="Abrir en Google Maps"
-                                      className="p-1.5 text-slate-600 hover:text-sky-700 hover:bg-sky-50 rounded"
+                                      className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-sky-700 dark:hover:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/60 rounded"
                                     >
                                       <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                                     </a>
@@ -1247,7 +1249,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                                       )
                                     }
                                     title="Eliminar refugio"
-                                    className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                                    className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60 rounded cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                                   </button>

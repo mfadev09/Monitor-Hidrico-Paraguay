@@ -26,7 +26,7 @@ export const PARAGUAY_DISTRICTS: ParaguayDistrict[] = [
     approxAreaKm2: 117,
     minElevM: 54,
     maxElevM: 148,
-    riverBaselineM: 54,
+    riverBaselineM: 54.11,
     riverSystem: 'Río Paraguay y Bahía de Asunción',
     summary: 'Capital nacional con fuerte contraste entre bañados ribereños (54–62 m) y colinas urbanas (Tacumbú 134 m).',
   },

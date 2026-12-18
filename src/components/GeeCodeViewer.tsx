@@ -118,13 +118,13 @@ export const GeeCodeViewer: React.FC<GeeCodeViewerProps> = ({
   };
 
   return (
-    <div className="border border-slate-200 bg-white rounded-lg overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 bg-slate-50">
+    <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="text-sm font-semibold text-slate-900 truncate">
+          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
             Script Google Earth Engine (JavaScript)
           </span>
-          <span className="text-xs font-mono text-slate-500 whitespace-nowrap">
+          <span className="text-xs font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
             {lines.length} líneas · USGS/SRTMGL1_003
           </span>
         </div>
@@ -133,7 +133,7 @@ export const GeeCodeViewer: React.FC<GeeCodeViewerProps> = ({
           <button
             type="button"
             onClick={handleDownload}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Descargar .js
@@ -143,7 +143,7 @@ export const GeeCodeViewer: React.FC<GeeCodeViewerProps> = ({
             href="https://code.earthengine.google.com/"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
           >
             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
             Abrir Editor GEE

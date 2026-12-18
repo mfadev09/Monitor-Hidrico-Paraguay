@@ -25,6 +25,7 @@ export interface JrcSceneItem {
 
 export interface S2WaterScenesResponse {
   source: string;
+  baselineMode?: 'recent' | 'seasonal';
   baselineWindowLabel?: string;
   baselineDate?: string | null;
   baselineCloudPct?: number | null;
@@ -46,14 +47,23 @@ export interface S2WaterScenesResponse {
 }
 
 export type SatelliteSensorMode = 's2-mndwi' | 's1-sar' | 'fusion';
-export type SatelliteWaterViewMode = 'both' | 'new-only' | 'november' | 'current';
+export type SatelliteWaterViewMode =
+  | 'both'
+  | 'new-only'
+  | 'november'
+  | 'current'
+  | 'raw-direct';
+export type S2OpticalIndex = 'mndwi' | 'aweish' | 'ndwi';
+export type S1SarMethod = 'vv-vh' | 'sdwi-log' | 'vv-otsu';
 
 export interface SentinelSpatialMask {
   key: string;
+  boundaryKey?: string;
   buffer5kmBbox: [number, number, number, number]; // [west, south, east, north]
   classifyPoint: (lat: number, lon: number) => 0 | 1 | 2; // 0=outside, 1=district, 2=buffer5km
   isGentleSlope?: (lat: number, lon: number) => boolean;
   sampleSrtm?: (lat: number, lon: number) => {elevM: number; slopeDeg: number} | null;
+  isBfsFlooded?: (lat: number, lon: number) => boolean;
   maxRiverSurgeElevM?: number;
 }
 
@@ -70,16 +80,26 @@ export interface SatelliteWaterMetrics {
   districtWaterKm2: number | null;
   buffer5kmWaterKm2: number | null;
   totalZoneWaterKm2: number | null;
+  bfsOverlapDistrictKm2?: number | null;
+  bfsOverlapBuffer5kmKm2?: number | null;
   tilesSampled: number;
   jrcMaskActive?: boolean;
+  otsuThresholdDb?: number | null;
+  s2Index?: S2OpticalIndex;
+  s1Method?: S1SarMethod;
 }
 
 export interface SentinelWaterConfig {
   enabled: boolean;
   viewMode: SatelliteWaterViewMode;
   sensorMode: SatelliteSensorMode;
+  s2Index?: S2OpticalIndex;
+  s1Method?: S1SarMethod;
   mndwiThreshold: number;
   sarDbThreshold: number;
+  sdwiThreshold?: number;
+  otsuBiasDb?: number;
+  computedOtsuDb?: number | null;
   novItems: S2SceneItem[];
   curItems: S2SceneItem[];
   fallbackCurItems?: S2SceneItem[];
@@ -191,7 +211,7 @@ function fetchTilePixels(
     img.src = url;
   });
 
-  if (satPixelsCache.size > 600) {
+  if (satPixelsCache.size > 750) {
     const first = satPixelsCache.keys().next().value;
     if (first) satPixelsCache.delete(first);
   }
@@ -206,10 +226,24 @@ function fetchSclTilePixels(z: number, x: number, y: number, itemId: string) {
   );
 }
 
-function fetchMndwiTilePixels(z: number, x: number, y: number, itemId: string) {
+function fetchS2OpticalTilePixels(
+  z: number,
+  x: number,
+  y: number,
+  itemId: string,
+  index: S2OpticalIndex
+) {
+  const endpoint =
+    index === 'aweish'
+      ? 's2-aweish'
+      : index === 'ndwi'
+        ? 's2-ndwi'
+        : 's2-mndwi';
   return fetchTilePixels(
-    `mndwi:${itemId}:${z}/${x}/${y}`,
-    apiUrl(`/api/geo/s2-mndwi/${z}/${x}/${y}.png?item=${encodeURIComponent(itemId)}`)
+    `${index}-pb04:${itemId}:${z}/${x}/${y}`,
+    apiUrl(
+      `/api/geo/${endpoint}/${z}/${x}/${y}.png?item=${encodeURIComponent(itemId)}&v=pb04`
+    )
   );
 }
 
@@ -249,9 +283,10 @@ function isSclQaValid(sclClass: number): boolean {
 
 function evalS2Pixel(
   sclPixels: Uint8ClampedArray | null,
-  mndwiPixels: Uint8ClampedArray | null,
+  indexPixels: Uint8ClampedArray | null,
   p: number,
-  mndwiThresh: number
+  thresh: number,
+  s2Index: S2OpticalIndex
 ): {valid: boolean; water: boolean} {
   if (sclPixels === null || sclPixels[p + 3] <= 128) {
     return {valid: false, water: false};
@@ -260,16 +295,109 @@ function evalS2Pixel(
   if (!isSclQaValid(scl)) {
     return {valid: false, water: false};
   }
-  if (mndwiPixels !== null && mndwiPixels[p + 3] > 128) {
-    const mndwi = (mndwiPixels[p] / 255) * 2 - 1;
+  if (indexPixels !== null && indexPixels[p + 3] > 128) {
+    if (s2Index === 'aweish') {
+      // AWEIsh rescaled from [-1.5, 1.0]
+      const aweish = (indexPixels[p] / 255) * 2.5 - 1.5;
+      const water =
+        scl === 2
+          ? aweish >= Math.max(0.04, thresh + 0.04)
+          : aweish >= thresh;
+      return {valid: true, water};
+    }
+    const val = (indexPixels[p] / 255) * 2 - 1;
+    // With PB04+ (-1000 DN) reflectance fixed, land drops sharply (~-0.42), so dark/shadowed
+    // urban pixels only need a gentle guard to retain shallow water under shadow.
+    const darkMin = s2Index === 'ndwi' ? 0.05 : 0.06;
+    const darkBump = s2Index === 'ndwi' ? 0.06 : 0.08;
     const water =
-      scl === 2
-        ? mndwi >= Math.max(0.18, mndwiThresh + 0.18)
-        : mndwi >= mndwiThresh;
+      scl === 2 ? val >= Math.max(darkMin, thresh + darkBump) : val >= thresh;
     return {valid: true, water};
   }
   return {valid: true, water: scl === 6};
 }
+
+const OTSU_BINS = 64;
+const OTSU_MIN_DB = -26.0;
+const OTSU_MAX_DB = -4.0;
+
+function computeOtsuThresholdDb(hist: Uint32Array): number | null {
+  let total = 0;
+  let sumAll = 0;
+  const binWidth = (OTSU_MAX_DB - OTSU_MIN_DB) / OTSU_BINS;
+
+  for (let b = 0; b < OTSU_BINS; b++) {
+    const count = hist[b];
+    if (count === 0) continue;
+    total += count;
+    const binVal = OTSU_MIN_DB + (b + 0.5) * binWidth;
+    sumAll += count * binVal;
+  }
+
+  if (total < 200) return null;
+
+  let wB = 0;
+  let sumB = 0;
+  let maxVar = -1;
+  let bestDb = -16.0;
+
+  for (let b = 0; b < OTSU_BINS; b++) {
+    const count = hist[b];
+    if (count === 0) continue;
+    wB += count;
+    const wF = total - wB;
+    if (wF === 0) break;
+
+    const binVal = OTSU_MIN_DB + (b + 0.5) * binWidth;
+    sumB += count * binVal;
+
+    const mB = sumB / wB;
+    const mF = (sumAll - sumB) / wF;
+    const betweenVar = wB * wF * (mB - mF) * (mB - mF);
+    if (betweenVar > maxVar) {
+      maxVar = betweenVar;
+      bestDb = binVal;
+    }
+  }
+
+  // Clamp to hydrologically valid Sentinel-1 water range so unimodal dry districts don't drift
+  const clamped = Math.max(-19.5, Math.min(-13.5, bestDb));
+  return Number(clamped.toFixed(1));
+}
+
+function evalS1Pixel(
+  vvLin: number,
+  vvDb: number,
+  hasVh: boolean,
+  vhLin: number,
+  vhDb: number,
+  method: S1SarMethod,
+  sarThreshDb: number,
+  sdwiThresh: number,
+  effectiveOtsuDb: number
+): boolean {
+  if (method === 'sdwi-log') {
+    if (!hasVh) {
+      return vvDb <= sarThreshDb;
+    }
+    // Jia et al. dual-pol SDWI log adapted to linear Sentinel-1 RTC backscatter:
+    // -(ln(10 * VV * VH) + 8) >= threshold => smooth low-backscatter open water
+    const sdwiLog = -(Math.log(10 * vvLin * vhLin + 1e-8) + 8);
+    return sdwiLog >= sdwiThresh;
+  }
+
+  if (method === 'vv-otsu') {
+    return vvDb <= effectiveOtsuDb && (!hasVh || vhDb <= effectiveOtsuDb - 2.5);
+  }
+
+  return vvDb <= sarThreshDb && (!hasVh || vhDb <= sarThreshDb - 2.5);
+}
+
+const MAX_SPATIAL_ZONE_GRID_CACHE = 300;
+const spatialZoneGridCache = new Map<
+  string,
+  {grid: Uint8Array; zoneCount: number} | null
+>();
 
 function buildSpatialZoneGrid(
   mask: SentinelSpatialMask,
@@ -277,8 +405,18 @@ function buildSpatialZoneGrid(
   x: number,
   y: number
 ): {grid: Uint8Array; zoneCount: number} | null {
+  const cacheKey = `${mask.boundaryKey ?? mask.key}:${z}/${x}/${y}`;
+  if (spatialZoneGridCache.has(cacheKey)) {
+    return spatialZoneGridCache.get(cacheKey) ?? null;
+  }
+
   const tb = tileBbox(z, x, y);
   if (!bboxesOverlap(tb, mask.buffer5kmBbox)) {
+    if (spatialZoneGridCache.size >= MAX_SPATIAL_ZONE_GRID_CACHE) {
+      const oldest = spatialZoneGridCache.keys().next().value;
+      if (oldest) spatialZoneGridCache.delete(oldest);
+    }
+    spatialZoneGridCache.set(cacheKey, null);
     return null;
   }
 
@@ -303,7 +441,13 @@ function buildSpatialZoneGrid(
     }
   }
 
-  return zoneCount > 0 ? {grid, zoneCount} : null;
+  const result = zoneCount > 0 ? {grid, zoneCount} : null;
+  if (spatialZoneGridCache.size >= MAX_SPATIAL_ZONE_GRID_CACHE) {
+    const oldest = spatialZoneGridCache.keys().next().value;
+    if (oldest) spatialZoneGridCache.delete(oldest);
+  }
+  spatialZoneGridCache.set(cacheKey, result);
+  return result;
 }
 
 interface EvaluatedTileMasks {
@@ -325,6 +469,9 @@ interface EvaluatedTileMasks {
   newExpansionKm2: number;
   districtWaterKm2: number;
   buffer5kmWaterKm2: number;
+  bfsOverlapDistrictKm2: number;
+  bfsOverlapBuffer5kmKm2: number;
+  otsuHist?: Uint32Array;
 }
 
 async function evaluateTileInAoi(
@@ -332,7 +479,8 @@ async function evaluateTileInAoi(
   x: number,
   y: number,
   cfgSnap: SentinelWaterConfig,
-  spatialGrid: Uint8Array | null
+  spatialGrid: Uint8Array | null,
+  collectOtsuHist = false
 ): Promise<EvaluatedTileMasks | null> {
   const s2BaseScene = pickSceneForTile(cfgSnap.novItems, z, x, y);
   const s2CurScene = pickSceneForTile(cfgSnap.curItems, z, x, y);
@@ -354,13 +502,16 @@ async function evaluateTileInAoi(
 
   if (!hasAnySource) return null;
 
+  const s2Index: S2OpticalIndex = cfgSnap.s2Index ?? 'mndwi';
+  const s1Method: S1SarMethod = cfgSnap.s1Method ?? 'vv-vh';
+
   const [
     s2BaseScl,
-    s2BaseMndwi,
+    s2BaseIdx,
     s2CurScl,
-    s2CurMndwi,
+    s2CurIdx,
     s2FbScl,
-    s2FbMndwi,
+    s2FbIdx,
     s1BaseVv,
     s1BaseVh,
     s1CurVv,
@@ -371,19 +522,19 @@ async function evaluateTileInAoi(
       ? fetchSclTilePixels(z, x, y, s2BaseScene.id)
       : Promise.resolve(null),
     usesS2 && s2BaseScene
-      ? fetchMndwiTilePixels(z, x, y, s2BaseScene.id)
+      ? fetchS2OpticalTilePixels(z, x, y, s2BaseScene.id, s2Index)
       : Promise.resolve(null),
     usesS2 && s2CurScene
       ? fetchSclTilePixels(z, x, y, s2CurScene.id)
       : Promise.resolve(null),
     usesS2 && s2CurScene
-      ? fetchMndwiTilePixels(z, x, y, s2CurScene.id)
+      ? fetchS2OpticalTilePixels(z, x, y, s2CurScene.id, s2Index)
       : Promise.resolve(null),
     usesS2 && s2FallbackCurScene
       ? fetchSclTilePixels(z, x, y, s2FallbackCurScene.id)
       : Promise.resolve(null),
     usesS2 && s2FallbackCurScene
-      ? fetchMndwiTilePixels(z, x, y, s2FallbackCurScene.id)
+      ? fetchS2OpticalTilePixels(z, x, y, s2FallbackCurScene.id, s2Index)
       : Promise.resolve(null),
     usesS1 && s1BaseScene
       ? fetchS1VvTilePixels(z, x, y, s1BaseScene.id)
@@ -411,6 +562,9 @@ async function evaluateTileInAoi(
 
   const mndwiThresh = cfgSnap.mndwiThreshold;
   const sarThresh = cfgSnap.sarDbThreshold;
+  const sdwiThresh = cfgSnap.sdwiThreshold ?? 0.0;
+  const effectiveOtsuDb =
+    (cfgSnap.computedOtsuDb ?? sarThresh) + (cfgSnap.otsuBiasDb ?? 0.0);
 
   const zoneArr = new Uint8Array(totalPx);
   const baseValidArr = new Uint8Array(totalPx);
@@ -420,6 +574,7 @@ async function evaluateTileInAoi(
   const curWaterArr = new Uint8Array(totalPx);
   const newFloodArr = new Uint8Array(totalPx);
   const sarGrayArr = new Uint8Array(totalPx);
+  const otsuHist = collectOtsuHist ? new Uint32Array(OTSU_BINS) : undefined;
 
   let hasJrcData = false;
   let zoneTotalPx = 0;
@@ -431,6 +586,8 @@ async function evaluateTileInAoi(
   let newExpansionPx = 0;
   let districtWaterPx = 0;
   let buffer5kmWaterPx = 0;
+  let bfsOverlapDistrictPx = 0;
+  let bfsOverlapBuffer5kmPx = 0;
 
   // Pass 1: Clip strictly to District + 5 km Buffer & classify optical/radar/JRC pixels
   for (let i = 0; i < totalPx; i++) {
@@ -465,25 +622,33 @@ async function evaluateTileInAoi(
       const vvDb = 10 * Math.log10(vvLin);
       const norm = Math.max(0, Math.min(1, (vvDb + 25) / 20));
       sarGrayArr[i] = Math.round(norm * 255);
+
+      if (otsuHist) {
+        const normBin = Math.floor(
+          ((vvDb - OTSU_MIN_DB) / (OTSU_MAX_DB - OTSU_MIN_DB)) * OTSU_BINS
+        );
+        const clampedBin = Math.max(0, Math.min(OTSU_BINS - 1, normBin));
+        otsuHist[clampedBin]++;
+      }
     }
 
-    // Sentinel-2 Optical evaluation: newest pass (e.g. Dec 16) reinforced by clear recent pass (e.g. Dec 13) where cloudy
+    // Sentinel-2 Optical evaluation: newest pass reinforced by clear recent pass where cloudy
     const s2BaseEval = usesS2
-      ? evalS2Pixel(s2BaseScl, s2BaseMndwi, p, mndwiThresh)
+      ? evalS2Pixel(s2BaseScl, s2BaseIdx, p, mndwiThresh, s2Index)
       : {valid: false, water: false};
     const s2BaseValid = s2BaseEval.valid;
     const s2BaseWater = s2BaseEval.water;
 
     let s2CurEval = usesS2
-      ? evalS2Pixel(s2CurScl, s2CurMndwi, p, mndwiThresh)
+      ? evalS2Pixel(s2CurScl, s2CurIdx, p, mndwiThresh, s2Index)
       : {valid: false, water: false};
     if (usesS2 && !s2CurEval.valid && s2FbScl !== null) {
-      s2CurEval = evalS2Pixel(s2FbScl, s2FbMndwi, p, mndwiThresh);
+      s2CurEval = evalS2Pixel(s2FbScl, s2FbIdx, p, mndwiThresh, s2Index);
     }
     const s2CurValid = s2CurEval.valid;
     const s2CurWater = s2CurEval.water;
 
-    // Dual-polarization Sentinel-1 RTC SAR (VV + VH cross-pol discrimination reduces dry Chaco soil false positives)
+    // Dual-polarization Sentinel-1 RTC SAR (VV+VH, SDWI log, or AOI-adaptive Otsu)
     let s1BaseValid = false;
     let s1BaseWater = false;
     if (usesS1 && s1BaseVv !== null && s1BaseVv[p + 3] > 128) {
@@ -491,10 +656,21 @@ async function evaluateTileInAoi(
       const vvLin = Math.max(0.0001, (s1BaseVv[p] / 255) * 0.08);
       const vvDb = 10 * Math.log10(vvLin);
       const hasVh = s1BaseVh !== null && s1BaseVh[p + 3] > 128;
-      const vhDb = hasVh
-        ? 10 * Math.log10(Math.max(0.0001, (s1BaseVh![p] / 255) * 0.03))
-        : -99;
-      s1BaseWater = vvDb <= sarThresh && (!hasVh || vhDb <= sarThresh - 4.0);
+      const vhLin = hasVh
+        ? Math.max(0.0001, (s1BaseVh![p] / 255) * 0.03)
+        : 0.0001;
+      const vhDb = hasVh ? 10 * Math.log10(vhLin) : -99;
+      s1BaseWater = evalS1Pixel(
+        vvLin,
+        vvDb,
+        hasVh,
+        vhLin,
+        vhDb,
+        s1Method,
+        sarThresh,
+        sdwiThresh,
+        effectiveOtsuDb
+      );
     }
 
     let s1CurValid = false;
@@ -504,10 +680,21 @@ async function evaluateTileInAoi(
       const vvLin = Math.max(0.0001, (s1CurVv[p] / 255) * 0.08);
       const vvDb = 10 * Math.log10(vvLin);
       const hasVh = s1CurVh !== null && s1CurVh[p + 3] > 128;
-      const vhDb = hasVh
-        ? 10 * Math.log10(Math.max(0.0001, (s1CurVh![p] / 255) * 0.03))
-        : -99;
-      s1CurWater = vvDb <= sarThresh && (!hasVh || vhDb <= sarThresh - 4.0);
+      const vhLin = hasVh
+        ? Math.max(0.0001, (s1CurVh![p] / 255) * 0.03)
+        : 0.0001;
+      const vhDb = hasVh ? 10 * Math.log10(vhLin) : -99;
+      s1CurWater = evalS1Pixel(
+        vvLin,
+        vvDb,
+        hasVh,
+        vhLin,
+        vhDb,
+        s1Method,
+        sarThresh,
+        sdwiThresh,
+        effectiveOtsuDb
+      );
     }
 
     let baseValid = false;
@@ -565,7 +752,8 @@ async function evaluateTileInAoi(
 
   // Pass 2: 3x3 spatial coherence despeckling + NASA SRTM slope & river-surge filtering
   const maxSurgeElevM = cfgSnap.spatialMask?.maxRiverSurgeElevM;
-  const minCoherenceNeighbors = cfgSnap.sensorMode === 's1-sar' ? 4 : 3;
+  // Remove only isolated specks on optical S2 (keeps narrow flooded streets/arroyos); keep stronger filter on radar
+  const minCoherenceNeighbors = cfgSnap.sensorMode === 's1-sar' ? 3 : 1;
 
   for (let i = 0; i < totalPx; i++) {
     const zoneCls = zoneArr[i];
@@ -626,8 +814,14 @@ async function evaluateTileInAoi(
 
     newFloodArr[i] = 1;
     newExpansionPx++;
-    if (zoneCls === 1) districtWaterPx++;
-    else if (zoneCls === 2) buffer5kmWaterPx++;
+    const overlapsBfs = Boolean(cfgSnap.spatialMask?.isBfsFlooded?.(pixLat, pixLon));
+    if (zoneCls === 1) {
+      districtWaterPx++;
+      if (overlapsBfs) bfsOverlapDistrictPx++;
+    } else if (zoneCls === 2) {
+      buffer5kmWaterPx++;
+      if (overlapsBfs) bfsOverlapBuffer5kmPx++;
+    }
   }
 
   return {
@@ -649,6 +843,9 @@ async function evaluateTileInAoi(
     newExpansionKm2: newExpansionPx * pixelAreaKm2,
     districtWaterKm2: districtWaterPx * pixelAreaKm2,
     buffer5kmWaterKm2: buffer5kmWaterPx * pixelAreaKm2,
+    bfsOverlapDistrictKm2: bfsOverlapDistrictPx * pixelAreaKm2,
+    bfsOverlapBuffer5kmKm2: bfsOverlapBuffer5kmPx * pixelAreaKm2,
+    otsuHist,
   };
 }
 
@@ -665,14 +862,21 @@ const EMPTY_METRICS: SatelliteWaterMetrics = {
   districtWaterKm2: null,
   buffer5kmWaterKm2: null,
   totalZoneWaterKm2: null,
+  bfsOverlapDistrictKm2: null,
+  bfsOverlapBuffer5kmKm2: null,
   tilesSampled: 0,
   jrcMaskActive: false,
+  otsuThresholdDb: null,
 };
 
 export class SentinelWaterOverlayLayer extends L.GridLayer {
   private cfg: SentinelWaterConfig;
   private onMetricsChange?: (metrics: SatelliteWaterMetrics) => void;
   private zonalGen = 0;
+  private waterTileCache = new Map<
+    string,
+    {w: number; h: number; curWater: Uint8Array; isNew: Uint8Array}
+  >();
 
   constructor(
     cfg: SentinelWaterConfig,
@@ -695,10 +899,16 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
     const sameEnabled = this.cfg.enabled === next.enabled;
     const sameView = this.cfg.viewMode === next.viewMode;
     const sameSensor = this.cfg.sensorMode === next.sensorMode;
+    const sameS2Index = (this.cfg.s2Index ?? 'mndwi') === (next.s2Index ?? 'mndwi');
+    const sameS1Method = (this.cfg.s1Method ?? 'vv-vh') === (next.s1Method ?? 'vv-vh');
     const sameBackdrop =
       Boolean(this.cfg.showSarBackdrop) === Boolean(next.showSarBackdrop);
     const sameMndwi = Math.abs(this.cfg.mndwiThreshold - next.mndwiThreshold) < 1e-6;
     const sameSar = Math.abs(this.cfg.sarDbThreshold - next.sarDbThreshold) < 1e-6;
+    const sameSdwi =
+      Math.abs((this.cfg.sdwiThreshold ?? 0) - (next.sdwiThreshold ?? 0)) < 1e-6;
+    const sameOtsuBias =
+      Math.abs((this.cfg.otsuBiasDb ?? 0) - (next.otsuBiasDb ?? 0)) < 1e-6;
     const sameNov =
       this.cfg.novItems.map((i) => i.id).join(',') ===
       next.novItems.map((i) => i.id).join(',');
@@ -721,11 +931,18 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
     const sameSpatial =
       (this.cfg.spatialMask?.key ?? '') === (next.spatialMask?.key ?? '');
 
+    const sceneOrMaskChanged =
+      !sameS1Cur || !sameSpatial || !sameSensor || !sameS1Method;
+
     const analysisChanged =
       !sameEnabled ||
       !sameSensor ||
+      !sameS2Index ||
+      !sameS1Method ||
       !sameMndwi ||
       !sameSar ||
+      !sameSdwi ||
+      !sameOtsuBias ||
       !sameNov ||
       !sameCur ||
       !sameFallbackCur ||
@@ -734,9 +951,11 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
       !sameJrc ||
       !sameSpatial;
 
-    this.cfg = next;
+    const preservedOtsu = sceneOrMaskChanged ? null : (this.cfg.computedOtsuDb ?? null);
+    this.cfg = {...next, computedOtsuDb: preservedOtsu};
 
     if (analysisChanged) {
+      this.waterTileCache.clear();
       this.recomputeZonalMetrics();
     }
     if (analysisChanged || !sameView || !sameBackdrop) {
@@ -744,11 +963,36 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
     }
   }
 
+  public sampleWaterAtLatLon(
+    lat: number,
+    lon: number
+  ): {detected: boolean; isNew: boolean} | null {
+    // Check highest cached zoom first (13 down to 10) for sharpest field validation
+    for (let z = 13; z >= 10; z--) {
+      const n = 1 << z;
+      const xFloat = ((lon + 180) / 360) * n;
+      const latRad = (lat * Math.PI) / 180;
+      const yFloat =
+        ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+      const tx = Math.floor(xFloat);
+      const ty = Math.floor(yFloat);
+      const cached = this.waterTileCache.get(`${z}/${tx}/${ty}`);
+      if (!cached) continue;
+      const px = Math.min(cached.w - 1, Math.max(0, Math.floor((xFloat - tx) * cached.w)));
+      const py = Math.min(cached.h - 1, Math.max(0, Math.floor((yFloat - ty) * cached.h)));
+      const idx = py * cached.w + px;
+      const isNew = cached.isNew[idx] === 1;
+      const detected = isNew || cached.curWater[idx] === 1;
+      return {detected, isNew};
+    }
+    return null;
+  }
+
   /**
    * Computes zonal metrics once over a fixed canonical tile grid covering ONLY
    * the selected district + 5 km buffer, so panning or zooming never alters metrics.
    */
-  private recomputeZonalMetrics(): void {
+  private recomputeZonalMetrics(isOtsuRefinementPass = false): void {
     this.zonalGen += 1;
     const genSnap = this.zonalGen;
     const cfgSnap = this.cfg;
@@ -771,8 +1015,9 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
       return;
     }
 
-    // Clear previous district metrics immediately while new AOI tiles compute
-    this.onMetricsChange?.(EMPTY_METRICS);
+    if (!isOtsuRefinementPass) {
+      this.onMetricsChange?.(EMPTY_METRICS);
+    }
 
     const [bw, bs, be, bn] = cfgSnap.spatialMask.buffer5kmBbox;
     let z = 8;
@@ -795,12 +1040,18 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
       if (count <= 25) break;
     }
 
+    const wantOtsuHist =
+      usesS1 &&
+      (cfgSnap.s1Method ?? 'vv-vh') === 'vv-otsu' &&
+      !isOtsuRefinementPass &&
+      cfgSnap.computedOtsuDb == null;
+
     const tileTasks: Array<Promise<EvaluatedTileMasks | null>> = [];
     for (let ty = yMin; ty <= yMax; ty++) {
       for (let tx = xMin; tx <= xMax; tx++) {
         const built = buildSpatialZoneGrid(cfgSnap.spatialMask, z, tx, ty);
         if (!built) continue;
-        tileTasks.push(evaluateTileInAoi(z, tx, ty, cfgSnap, built.grid));
+        tileTasks.push(evaluateTileInAoi(z, tx, ty, cfgSnap, built.grid, wantOtsuHist));
       }
     }
 
@@ -813,6 +1064,24 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
       .then((results) => {
         if (this.zonalGen !== genSnap || !this.onMetricsChange) return;
 
+        // If AOI-wide Otsu threshold was just computed, refine metrics & tile rendering instantaneously from cache
+        if (wantOtsuHist) {
+          const globalHist = new Uint32Array(OTSU_BINS);
+          for (const r of results) {
+            if (!r?.otsuHist) continue;
+            for (let b = 0; b < OTSU_BINS; b++) {
+              globalHist[b] += r.otsuHist[b];
+            }
+          }
+          const otsuDb = computeOtsuThresholdDb(globalHist);
+          if (otsuDb !== null) {
+            this.cfg = {...this.cfg, computedOtsuDb: otsuDb};
+            this.recomputeZonalMetrics(true);
+            this.redraw();
+            return;
+          }
+        }
+
         let zoneTotalPx = 0;
         let baseValidPx = 0;
         let curValidPx = 0;
@@ -822,6 +1091,8 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
         let newExpansionKm2 = 0;
         let districtWaterKm2 = 0;
         let buffer5kmWaterKm2 = 0;
+        let bfsOverlapDistrictKm2 = 0;
+        let bfsOverlapBuffer5kmKm2 = 0;
         let tilesSampled = 0;
         let jrcMaskActive = false;
 
@@ -838,6 +1109,8 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
           newExpansionKm2 += r.newExpansionKm2;
           districtWaterKm2 += r.districtWaterKm2;
           buffer5kmWaterKm2 += r.buffer5kmWaterKm2;
+          bfsOverlapDistrictKm2 += r.bfsOverlapDistrictKm2;
+          bfsOverlapBuffer5kmKm2 += r.bfsOverlapBuffer5kmKm2;
         }
 
         if (zoneTotalPx === 0 || tilesSampled === 0) {
@@ -861,6 +1134,11 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
         const deltaPct =
           baseKm2 > 0.01 ? Number(((deltaKm2 / baseKm2) * 100).toFixed(1)) : null;
 
+        const effectiveOtsuDb =
+          cfgSnap.computedOtsuDb != null
+            ? Number((cfgSnap.computedOtsuDb + (cfgSnap.otsuBiasDb ?? 0)).toFixed(1))
+            : null;
+
         this.onMetricsChange({
           baseValidPct,
           curValidPct,
@@ -874,8 +1152,13 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
           districtWaterKm2: distKm2,
           buffer5kmWaterKm2: bufKm2,
           totalZoneWaterKm2: totalNewKm2,
+          bfsOverlapDistrictKm2: Number(bfsOverlapDistrictKm2.toFixed(2)),
+          bfsOverlapBuffer5kmKm2: Number(bfsOverlapBuffer5kmKm2.toFixed(2)),
           tilesSampled,
           jrcMaskActive,
+          otsuThresholdDb: effectiveOtsuDb,
+          s2Index: cfgSnap.s2Index ?? 'mndwi',
+          s1Method: cfgSnap.s1Method ?? 'vv-vh',
         });
       })
       .catch(() => {
@@ -931,6 +1214,16 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
           sarGrayArr,
         } = res;
         const totalPx = w * h;
+        if (this.waterTileCache.size >= 140) {
+          const oldest = this.waterTileCache.keys().next().value;
+          if (oldest) this.waterTileCache.delete(oldest);
+        }
+        this.waterTileCache.set(`${coords.z}/${coords.x}/${coords.y}`, {
+          w,
+          h,
+          curWater: curWaterArr,
+          isNew: newFloodArr,
+        });
         const out = ctx.createImageData(w, h);
         const outData = out.data;
 
@@ -974,6 +1267,33 @@ export class SentinelWaterOverlayLayer extends L.GridLayer {
               outData[p + 1] = 229;
               outData[p + 2] = 255;
               outData[p + 3] = 240;
+            }
+          } else if (cfgSnap.viewMode === 'raw-direct') {
+            // Direct current-scene water (no JRC, no 30-day baseline, no SRTM slope mask) — removes only 0-neighbor specks
+            if (isCur) {
+              const px = i % w;
+              const py = (i - px) / w;
+              let hasNeighbor = false;
+              const yMin = Math.max(0, py - 1);
+              const yMax = Math.min(h - 1, py + 1);
+              const xMin = Math.max(0, px - 1);
+              const xMax = Math.min(w - 1, px + 1);
+              for (let ny = yMin; ny <= yMax && !hasNeighbor; ny++) {
+                const rowOff = ny * w;
+                for (let nx = xMin; nx <= xMax; nx++) {
+                  if (nx === px && ny === py) continue;
+                  if (curWaterArr[rowOff + nx] === 1) {
+                    hasNeighbor = true;
+                    break;
+                  }
+                }
+              }
+              if (hasNeighbor) {
+                outData[p] = 165;
+                outData[p + 1] = 91;
+                outData[p + 2] = 255;
+                outData[p + 3] = 215;
+              }
             }
           } else if (cfgSnap.viewMode === 'current') {
             if (isNew) {
