@@ -118,22 +118,27 @@ export const GeeCodeViewer: React.FC<GeeCodeViewerProps> = ({
   };
 
   return (
-    <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
+    <div className="apple-surface rounded-2xl overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa] dark:bg-white/[0.02]">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-            Script Google Earth Engine (JavaScript)
+          <div className="hidden sm:flex items-center gap-1.5 shrink-0" aria-hidden="true">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#ff5f57]/90" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[#febc2e]/90" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[#28c840]/90" />
+          </div>
+          <span className="text-[13.5px] font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+            Script Google Earth Engine
           </span>
-          <span className="text-xs font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-            {lines.length} líneas · USGS/SRTMGL1_003
+          <span className="text-[11.5px] font-mono tabular-nums text-[#6e6e73] dark:text-[#a1a1aa] whitespace-nowrap">
+            {lines.length} líneas · SRTM 30 m
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
           <button
             type="button"
             onClick={handleDownload}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-9 sm:h-8 px-3 text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-white dark:bg-white/[0.08] border border-black/[0.1] dark:border-white/[0.12] rounded-full hover:bg-black/[0.03] dark:hover:bg-white/[0.14] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Descargar .js
@@ -143,16 +148,16 @@ export const GeeCodeViewer: React.FC<GeeCodeViewerProps> = ({
             href="https://code.earthengine.google.com/"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 h-9 sm:h-8 px-3 text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-white dark:bg-white/[0.08] border border-black/[0.1] dark:border-white/[0.12] rounded-full hover:bg-black/[0.03] dark:hover:bg-white/[0.14] active:scale-[0.97] transition-all whitespace-nowrap shrink-0"
           >
             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-            Abrir Editor GEE
+            Editor GEE
           </a>
 
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 h-9 sm:h-8 px-3.5 text-xs font-semibold text-white bg-[#0071e3] hover:bg-[#0077ed] dark:bg-[#0a84ff] dark:hover:bg-[#2997ff] rounded-full shadow-[0_1px_2px_rgba(0,113,227,0.3)] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             {copied ? (
               <>

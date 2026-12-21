@@ -12,7 +12,9 @@ import {
   FileDown,
   FileText,
   Home,
+  LayoutGrid,
   Map as MapIcon,
+  MapPin,
   Menu,
   Moon,
   PanelLeftClose,
@@ -28,6 +30,8 @@ import {GeeCodeViewer} from './components/GeeCodeViewer';
 import {HydrologyLivePanel, LiveHydroSummary} from './components/HydrologyLivePanel';
 import {RainfallCrossingsPanel} from './components/RainfallCrossingsPanel';
 import {RefugiosPanel} from './components/RefugiosPanel';
+import {SimplifiedView, type SimpleTabTarget} from './components/SimplifiedView';
+import {CustomSelect} from './components/CustomSelect';
 import {ToggleSwitch} from './components/ToggleSwitch';
 import {
   type ShelterBaselineMode,
@@ -82,6 +86,7 @@ type WorkspaceTab =
 
 const SHELTERS_STORAGE_KEY = 'monitor_hidrico_shelters_v2';
 const THEME_STORAGE_KEY = 'monitor_hidrico_theme';
+const VIEW_MODE_STORAGE_KEY = 'monitor_hidrico_view_mode';
 
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -123,6 +128,24 @@ export default function App() {
   const [satelliteTelemetry, setSatelliteTelemetry] =
     useState<SatelliteTelemetrySnapshot | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('mapa');
+  const [simpleTab, setSimpleTab] = useState<'resumen' | SimpleTabTarget>('resumen');
+  const [viewMode, setViewMode] = useState<'technical' | 'simplified'>(() => {
+    try {
+      const saved = localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+      if (saved === 'simplified' || saved === 'technical') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'technical';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIEW_MODE_STORAGE_KEY, viewMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [viewMode]);
   const [shelterBaselineMode, setShelterBaselineMode] =
     useState<ShelterBaselineMode>('nearest-district');
   const [shelters, setShelters] = useState<ShelterRecord[]>(() => {
@@ -258,9 +281,23 @@ export default function App() {
 
   const openWorkspaceTab = (tab: WorkspaceTab) => {
     setActiveTab(tab);
+    setViewMode('technical');
     setMobileNavOpen(false);
     window.scrollTo({top: 0, behavior: 'smooth'});
   };
+
+  const openSimpleTab = (tab: 'resumen' | SimpleTabTarget) => {
+    setSimpleTab(tab);
+    setViewMode('simplified');
+    setMobileNavOpen(false);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+
+  const sortedDistrictsForSimple = useMemo(
+    () =>
+      [...PARAGUAY_DISTRICTS].sort((a, b) => a.name.localeCompare(b.name, 'es')),
+    []
+  );
 
   const selectedDistrict = useMemo(
     () => findDistrictById(config.districtId),
@@ -533,19 +570,19 @@ export default function App() {
     : `Radio ${config.radiusKm.toFixed(1)} km`;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f4f6f9] dark:bg-[#060a13] text-slate-900 dark:text-slate-100 transition-colors">
-      {/* Slim Single-Row Top Bar */}
-      <header className="sticky top-0 z-30 h-14 bg-white/95 dark:bg-[#0b101b]/95 backdrop-blur-md border-b border-slate-200/90 dark:border-slate-800/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none">
-        <div className="h-full w-full px-3 sm:px-5 flex items-center justify-between gap-4">
+    <div className="min-h-screen flex flex-col bg-[#f5f5f7] dark:bg-[#09090d] text-[#1d1d1f] dark:text-[#f5f5f7] transition-colors">
+      {/* Apple-style frosted single-row top bar */}
+      <header className="sticky top-0 z-[1100] h-14 pt-safe apple-glass border-b border-black/[0.065] dark:border-white/[0.08]">
+        <div className="h-full w-full px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: Menu toggle + institutional brand */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen((v) => !v)}
-              aria-label="Abrir menú de navegación"
-              className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer shrink-0"
+              aria-label="Abrir menú y parámetros"
+              className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] active:scale-95 transition-all cursor-pointer shrink-0"
             >
-              <Menu className="w-4 h-4" aria-hidden="true" />
+              <Menu className="w-[18px] h-[18px]" aria-hidden="true" />
             </button>
 
             <button
@@ -553,7 +590,9 @@ export default function App() {
               onClick={() => setSidebarOpen((v) => !v)}
               aria-label={sidebarOpen ? 'Ocultar panel lateral' : 'Mostrar panel lateral'}
               title={sidebarOpen ? 'Ocultar panel lateral' : 'Mostrar panel lateral'}
-              className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              className={`${
+                viewMode === 'technical' ? 'hidden lg:inline-flex' : 'hidden'
+              } items-center justify-center w-8 h-8 rounded-full text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer shrink-0`}
             >
               {sidebarOpen ? (
                 <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
@@ -566,71 +605,135 @@ export default function App() {
               href="#workspace-main"
               onClick={(e) => {
                 e.preventDefault();
-                openWorkspaceTab('mapa');
+                if (viewMode === 'simplified') openSimpleTab('resumen');
+                else openWorkspaceTab('mapa');
               }}
-              className="flex items-center gap-2.5 shrink-0 focus-visible:outline-none"
+              className="flex items-center gap-2 sm:gap-2.5 min-w-0 focus-visible:outline-none"
               title="Agencia Espacial del Paraguay · GEO Lab — Monitor Hídrico Paraguay"
             >
               <img
                 src={`${import.meta.env.BASE_URL}assets/aistudio/Agencia_Espacial_d6f1945a.png`}
                 alt="Agencia Espacial del Paraguay"
-                className="block dark:hidden h-7 sm:h-8 max-w-[140px] sm:max-w-none w-auto object-contain shrink-0"
+                className="block dark:hidden h-[21px] sm:h-8 w-auto max-w-none object-contain shrink-0"
               />
-              <img
-                src={`${import.meta.env.BASE_URL}assets/aistudio/GEOLab_letras_blancas_ce69944a.png`}
-                alt="Agencia Espacial del Paraguay"
-                className="hidden dark:block h-7 sm:h-8 max-w-[140px] sm:max-w-none w-auto object-contain shrink-0"
-              />
-              <span className="h-5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" aria-hidden="true" />
+              <span className="hidden dark:inline-flex items-center overflow-hidden h-[21px] sm:h-8 shrink-0">
+                <img
+                  src={`${import.meta.env.BASE_URL}assets/aistudio/GEOLab_letras_blancas_ce69944a.png`}
+                  alt="Agencia Espacial del Paraguay"
+                  className="h-[43px] sm:h-[65px] w-auto max-w-none object-contain shrink-0"
+                />
+              </span>
+              <span className="h-4 sm:h-6 w-px bg-black/[0.1] dark:bg-white/[0.12] shrink-0" aria-hidden="true" />
               <img
                 src={`${import.meta.env.BASE_URL}assets/aistudio/geolab_logo_negro_3ef27b35.png`}
                 alt="GEO Lab"
-                className="block dark:hidden h-6 sm:h-7 w-auto object-contain shrink-0"
+                className="block dark:hidden h-[19px] sm:h-[26px] w-auto object-contain shrink-0"
               />
               <img
                 src={`${import.meta.env.BASE_URL}assets/aistudio/GEO_Lab_fondo_blanco_49b48acd.png`}
                 alt="GEO Lab"
-                className="hidden dark:block h-6 sm:h-7 w-auto object-contain shrink-0"
+                className="hidden dark:block h-[21px] sm:h-[28px] w-auto object-contain shrink-0"
               />
-              <span className="hidden md:inline-block h-5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline-block text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              <span className="hidden md:inline-block h-4 w-px bg-black/[0.1] dark:bg-white/[0.12] shrink-0" aria-hidden="true" />
+              <span className="hidden md:inline-block text-[13.5px] font-semibold tracking-[-0.015em] text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-nowrap">
                 Monitor Hídrico
               </span>
             </a>
           </div>
 
           {/* Zone 2: Quiet breadcrumb context */}
-          <div className="hidden xl:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 truncate">
-            <span>{activeTabMeta[activeTab].group}</span>
-            <span aria-hidden="true">/</span>
-            <span className="font-medium text-slate-800 dark:text-slate-200">
-              {activeTabMeta[activeTab].label}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-              {shortDistrictName}
-            </span>
+          <div className="hidden xl:flex items-center gap-2 text-[12px] text-[#6e6e73] dark:text-[#a1a1aa] truncate">
+            {viewMode === 'simplified' ? (
+              <>
+                <span className="font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                  Vista simple
+                </span>
+                <span className="opacity-40" aria-hidden="true">/</span>
+                <span>
+                  {simpleTab === 'resumen'
+                    ? 'Resumen'
+                    : simpleTab === 'mapa'
+                      ? 'Mapa'
+                      : simpleTab === 'hidrologia'
+                        ? 'Río'
+                        : simpleTab === 'lluvia-cauces'
+                          ? 'Lluvias y cruces'
+                          : 'Refugios'}
+                </span>
+                <span className="opacity-40" aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums text-[#515154] dark:text-[#d4d4d8]">
+                  {shortDistrictName}
+                </span>
+              </>
+            ) : (
+              <>
+                <span>{activeTabMeta[activeTab].group}</span>
+                <span className="opacity-40" aria-hidden="true">/</span>
+                <span className="font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                  {activeTabMeta[activeTab].label}
+                </span>
+                <span className="opacity-40" aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums text-[#515154] dark:text-[#d4d4d8]">
+                  {shortDistrictName}
+                </span>
+              </>
+            )}
           </div>
 
-          {/* Zone 3: Unified Export dropdown + Theme toggle */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: View mode toggle + Unified Export popover + Theme toggle */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Desktop segmented switcher: Simple vs Técnica (on mobile it lives inside the menu drawer) */}
+            <div
+              role="group"
+              aria-label="Modo de visualización"
+              className="hidden md:inline-flex items-center gap-0.5 p-0.5 rounded-full bg-black/[0.06] dark:bg-white/[0.09] shrink-0"
+            >
+              <button
+                type="button"
+                aria-pressed={viewMode === 'simplified'}
+                onClick={() => setViewMode('simplified')}
+                className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  viewMode === 'simplified'
+                    ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.12)]'
+                    : 'text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                Simple
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'technical'}
+                onClick={() => setViewMode('technical')}
+                className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  viewMode === 'technical'
+                    ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.12)]'
+                    : 'text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                Técnica
+              </button>
+            </div>
+
             <div ref={exportMenuRef} className="relative">
               <button
                 type="button"
                 aria-expanded={openExportMenu}
+                aria-label="Exportar informe"
                 disabled={Boolean(pdfProgressLabel)}
                 onClick={() => setOpenExportMenu((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 dark:bg-sky-700 hover:bg-slate-800 dark:hover:bg-sky-600 disabled:opacity-75 rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                className="inline-flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-8 sm:px-3.5 text-xs font-semibold text-white bg-[#0071e3] hover:bg-[#0077ed] dark:bg-[#0a84ff] dark:hover:bg-[#2997ff] disabled:opacity-75 rounded-full shadow-[0_1px_2px_rgba(0,113,227,0.3)] active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3]/50"
               >
                 {pdfProgressLabel ? (
                   <>
                     <span className="w-3 h-3 rounded-full border-2 border-white/40 border-t-white animate-spin" />
-                    <span className="font-mono">{pdfProgressLabel}</span>
+                    <span className="hidden sm:inline">{pdfProgressLabel}</span>
                   </>
                 ) : exportFeedback ? (
                   <>
-                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>
+                    <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">
                       {exportFeedback === 'pdf'
                         ? 'PDF listo'
                         : exportFeedback === 'txt'
@@ -640,10 +743,10 @@ export default function App() {
                   </>
                 ) : (
                   <>
-                    <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Exportar</span>
+                    <FileDown className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Exportar</span>
                     <ChevronDown
-                      className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                      className={`hidden sm:block w-3.5 h-3.5 opacity-85 transition-transform duration-200 ${
                         openExportMenu ? 'rotate-180' : ''
                       }`}
                       aria-hidden="true"
@@ -653,7 +756,10 @@ export default function App() {
               </button>
 
               {openExportMenu && (
-                <div className="ui-popover-in origin-top-right absolute right-0 mt-1.5 w-60 z-50 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-lg shadow-slate-950/10 dark:shadow-black/40 p-1.5 space-y-0.5 text-xs">
+                <div className="ui-popover-in origin-top-right absolute right-0 mt-2 w-[264px] max-w-[calc(100vw-24px)] z-50 rounded-2xl apple-popover p-2 space-y-0.5 text-xs">
+                  <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-[#6e6e73] dark:text-[#a1a1aa]">
+                    Exportar informe
+                  </div>
                   <button
                     type="button"
                     disabled={Boolean(pdfProgressLabel)}
@@ -661,12 +767,14 @@ export default function App() {
                       void handleExportPdf();
                       setOpenExportMenu(false);
                     }}
-                    className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-md text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl text-left text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.045] dark:hover:bg-white/[0.08] active:scale-[0.99] transition-all cursor-pointer"
                   >
-                    <FileDown className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0 mt-0.5" aria-hidden="true" />
-                    <div>
-                      <div className="font-semibold">Resumen Ejecutivo (.PDF)</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="w-8 h-8 rounded-xl bg-[#0071e3]/10 dark:bg-[#0a84ff]/20 flex items-center justify-center shrink-0">
+                      <FileDown className="w-4 h-4 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[12.5px]">Resumen ejecutivo (.PDF)</div>
+                      <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1aa]">
                         Informe completo para impresión
                       </div>
                     </div>
@@ -677,12 +785,14 @@ export default function App() {
                       handleExportTxt();
                       setOpenExportMenu(false);
                     }}
-                    className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-md text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl text-left text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.045] dark:hover:bg-white/[0.08] active:scale-[0.99] transition-all cursor-pointer"
                   >
-                    <FileText className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
-                    <div>
-                      <div className="font-semibold">Informe Técnico (.TXT)</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="w-8 h-8 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] flex items-center justify-center shrink-0">
+                      <FileText className="w-4 h-4 text-[#515154] dark:text-[#d4d4d8]" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[12.5px]">Informe técnico (.TXT)</div>
+                      <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1aa]">
                         Resumen legible y métricas
                       </div>
                     </div>
@@ -693,13 +803,15 @@ export default function App() {
                       handleExportSatelliteCsv();
                       setOpenExportMenu(false);
                     }}
-                    className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-md text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl text-left text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.045] dark:hover:bg-white/[0.08] active:scale-[0.99] transition-all cursor-pointer"
                   >
-                    <Download className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
-                    <div>
-                      <div className="font-semibold">CSV Satelital (S1 / S2)</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Metadatos y umbrales de agua
+                    <span className="w-8 h-8 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] flex items-center justify-center shrink-0">
+                      <Download className="w-4 h-4 text-[#515154] dark:text-[#d4d4d8]" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[12.5px]">Datos satelitales (.CSV)</div>
+                      <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1aa]">
+                        Sentinel-1 / 2 y umbrales de agua
                       </div>
                     </div>
                   </button>
@@ -712,12 +824,12 @@ export default function App() {
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
               aria-label={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
               title={theme === 'dark' ? 'Modo claro' : 'Modo oscuro'}
-              className="inline-flex items-center justify-center w-8 h-8 text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-md transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+              className="inline-flex items-center justify-center w-9 h-9 sm:w-8 sm:h-8 text-[#515154] dark:text-[#d4d4d8] bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] rounded-full active:scale-95 transition-all shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3]/50"
             >
               {theme === 'dark' ? (
-                <Sun className="w-4 h-4 text-amber-400" aria-hidden="true" />
+                <Sun className="w-4 h-4 text-[#ffd60a]" aria-hidden="true" />
               ) : (
-                <Moon className="w-4 h-4 text-slate-600" aria-hidden="true" />
+                <Moon className="w-4 h-4 text-[#515154]" aria-hidden="true" />
               )}
             </button>
           </div>
@@ -727,43 +839,124 @@ export default function App() {
       {/* Mobile Drawer Backdrop */}
       {mobileNavOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[1px] lg:hidden"
+          className="fixed inset-0 z-[1150] bg-black/35 backdrop-blur-[3px] lg:hidden transition-opacity"
           onClick={() => setMobileNavOpen(false)}
           aria-hidden="true"
         />
       )}
 
-      {/* App Shell: Grouped Sidebar + Full-Height Workspace */}
+      {/* App Shell: Frosted Sidebar + Full-Height Workspace */}
       <div className="flex-1 flex w-full relative">
         {/* Unified Left Sidebar (Navigation + Analysis Parameters) */}
         <aside
           aria-label="Menú y parámetros del análisis"
           className={`${
-            mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
+            mobileNavOpen ? 'translate-x-0 shadow-2xl shadow-black/25' : '-translate-x-full'
           } ${
-            sidebarOpen ? 'lg:flex lg:w-[272px]' : 'lg:hidden'
-          } fixed lg:sticky top-0 lg:top-14 left-0 z-50 lg:z-20 h-screen lg:h-[calc(100vh-3.5rem)] w-[280px] shrink-0 flex flex-col bg-white dark:bg-[#0b101b] border-r border-slate-200/90 dark:border-slate-800/90 overflow-y-auto transition-transform duration-200 ease-out lg:translate-x-0`}
+            sidebarOpen && viewMode === 'technical'
+              ? 'lg:flex lg:w-[276px]'
+              : 'lg:hidden'
+          } fixed lg:sticky top-0 lg:top-14 left-0 z-[1200] lg:z-20 h-[100dvh] lg:h-[calc(100vh-3.5rem)] w-[min(308px,88vw)] shrink-0 flex flex-col apple-glass lg:bg-white/65 lg:dark:bg-[#0e1016]/75 border-r border-black/[0.065] dark:border-white/[0.08] overflow-y-auto transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] lg:translate-x-0 lg:shadow-none`}
         >
           {/* Mobile drawer header */}
-          <div className="flex lg:hidden items-center justify-between px-4 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0">
-            <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              Monitor Hídrico
+          <div className="flex lg:hidden items-center justify-between px-4 h-14 border-b border-black/[0.06] dark:border-white/[0.08] shrink-0">
+            <span className="text-[15px] font-semibold tracking-[-0.015em] text-[#1d1d1f] dark:text-[#f5f5f7]">
+              {viewMode === 'simplified' ? 'Menú' : 'Menú y parámetros'}
             </span>
             <button
               type="button"
               onClick={() => setMobileNavOpen(false)}
               aria-label="Cerrar menú"
-              className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-[#515154] dark:text-[#d4d4d8] hover:text-[#1d1d1f] dark:hover:text-white active:scale-95 transition-all cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
-          {/* Primary Navigation (Grouped, Single Source of Truth) */}
-          <nav aria-label="Vistas de la plataforma" className="p-3 space-y-4">
+          {/* Mobile Drawer View Mode Switcher */}
+          <div className="lg:hidden px-3 pt-3">
+            <div className="text-[11px] font-semibold text-[#6e6e73] dark:text-[#a1a1aa] px-1 mb-1.5">
+              Tipo de vista
+            </div>
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-black/[0.055] dark:bg-white/[0.08]">
+              <button
+                type="button"
+                aria-pressed={viewMode === 'simplified'}
+                onClick={() => {
+                  setViewMode('simplified');
+                  setMobileNavOpen(false);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-[9px] text-xs font-semibold transition-all cursor-pointer ${
+                  viewMode === 'simplified'
+                    ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-xs'
+                    : 'text-[#6e6e73] dark:text-[#a1a1aa]'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                Simplificada
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'technical'}
+                onClick={() => {
+                  setViewMode('technical');
+                  setMobileNavOpen(false);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-[9px] text-xs font-semibold transition-all cursor-pointer ${
+                  viewMode === 'technical'
+                    ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-xs'
+                    : 'text-[#6e6e73] dark:text-[#a1a1aa]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                Técnica
+              </button>
+            </div>
+          </div>
+
+          {viewMode === 'simplified' && (
+            <div className="lg:hidden p-3 space-y-4">
+              <div className="rounded-2xl border border-black/[0.065] dark:border-white/[0.08] bg-white dark:bg-[#171922] p-3.5 space-y-2">
+                <label
+                  htmlFor="drawer-simple-district-select"
+                  className="block text-[11px] font-semibold text-[#6e6e73] dark:text-[#a1a1aa]"
+                >
+                  Tu ciudad o distrito
+                </label>
+                <CustomSelect
+                  id="drawer-simple-district-select"
+                  ariaLabel="Tu ciudad o distrito"
+                  value={selectedDistrict.id}
+                  onChange={(val) => {
+                    handleSelectDistrict(val);
+                    setMobileNavOpen(false);
+                  }}
+                  leadingIcon={
+                    <MapPin
+                      className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]"
+                      aria-hidden="true"
+                    />
+                  }
+                  options={sortedDistrictsForSimple.map((d) => ({
+                    value: d.id,
+                    label: d.name,
+                    sublabel: d.department,
+                  }))}
+                  searchPlaceholder="Buscar ciudad..."
+                  className="w-full px-3 py-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.12] text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+                />
+                <p className="text-[11px] leading-relaxed text-[#6e6e73] dark:text-[#a1a1aa] pt-1">
+                  Usá la barra inferior para moverte entre Resumen, Mapa, Río, Lluvias y Refugios. Cambiá a <strong className="text-[#1d1d1f] dark:text-white">Técnica</strong> para ver capas satelitales y datos avanzados.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Primary Navigation (Grouped, Single Source of Truth - Technical Mode) */}
+          <nav aria-label="Vistas de la plataforma" className={`${viewMode === 'simplified' ? 'hidden' : 'p-3 space-y-4'}`}>
             {navGroups.map((group) => (
               <div key={group.title} className="space-y-0.5">
-                <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                <div className="px-3 pb-1 text-[11px] font-semibold text-[#6e6e73] dark:text-[#a1a1aa]">
                   {group.title}
                 </div>
                 {group.items.map((item) => {
@@ -774,25 +967,31 @@ export default function App() {
                       key={item.id}
                       type="button"
                       onClick={() => openWorkspaceTab(item.id)}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-[13px] transition-all duration-150 cursor-pointer whitespace-nowrap ${
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 lg:py-2 rounded-xl text-[13.5px] lg:text-[13px] transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-[0.985] ${
                         isActive
-                          ? 'bg-sky-50/90 dark:bg-sky-950/60 text-sky-900 dark:text-sky-100 font-semibold ring-1 ring-sky-200/80 dark:ring-sky-900/70'
-                          : 'text-slate-700 dark:text-slate-300 font-medium hover:bg-slate-100/90 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                          ? 'bg-[#0071e3]/12 dark:bg-[#0a84ff]/20 text-[#0071e3] dark:text-[#409cff] font-semibold'
+                          : 'text-[#1d1d1f]/85 dark:text-[#e5e5ea] font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.06] hover:text-[#1d1d1f] dark:hover:text-white'
                       }`}
                     >
                       <span className="inline-flex items-center gap-2.5 min-w-0">
                         <Icon
                           className={`w-4 h-4 shrink-0 ${
                             isActive
-                              ? 'text-sky-700 dark:text-sky-400'
-                              : 'text-slate-400 dark:text-slate-500'
+                              ? 'text-[#0071e3] dark:text-[#409cff]'
+                              : 'text-[#6e6e73] dark:text-[#8e8e93]'
                           }`}
                           aria-hidden="true"
                         />
                         <span className="truncate">{item.label}</span>
                       </span>
                       {item.count != null && (
-                        <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                        <span
+                          className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                            isActive
+                              ? 'text-[#0071e3] dark:text-[#409cff] font-semibold'
+                              : 'text-[#6e6e73] dark:text-[#8e8e93]'
+                          }`}
+                        >
                           {item.count}
                         </span>
                       )}
@@ -803,10 +1002,10 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Parameters Section */}
-          <div className="px-3 pt-3 pb-6 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+          {/* Parameters Section (Technical Mode) */}
+          <div className={`${viewMode === 'simplified' ? 'hidden' : 'px-3 pt-3.5 pb-24 lg:pb-6 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5'}`}>
             <div className="flex items-center justify-between gap-2 px-1">
-              <h2 className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              <h2 className="text-[11px] font-semibold text-[#6e6e73] dark:text-[#a1a1aa]">
                 Parámetros de análisis
               </h2>
               <button
@@ -815,7 +1014,7 @@ export default function App() {
                   setDeptFilter('Todos');
                   setConfig(DEFAULT_GEE_CONFIG);
                 }}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0071e3] dark:text-[#2997ff] hover:opacity-80 cursor-pointer whitespace-nowrap"
               >
                 <RotateCcw className="w-3 h-3" aria-hidden="true" />
                 Restablecer
@@ -824,27 +1023,27 @@ export default function App() {
 
 
             {/* Accordion 1: Distrito y Ámbito */}
-            <div className="border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
+            <div className="rounded-2xl border border-black/[0.065] dark:border-white/[0.08] bg-white dark:bg-[#171922] overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.025)]">
               <button
                 type="button"
                 aria-expanded={openSidebarSections.district}
                 onClick={() =>
                   setOpenSidebarSections((prev) => ({...prev, district: !prev.district}))
                 }
-                className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
+                className="w-full px-3.5 py-2.5 hover:bg-black/[0.025] dark:hover:bg-white/[0.04] flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                    1. Distrito y ámbito (AOI)
+                  <div className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                    Distrito y ámbito
                   </div>
                   {!openSidebarSections.district && (
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1aa] truncate mt-0.5">
                       {isGaul ? activeDistrictName : `Punto · ${config.centerName}`}
                     </div>
                   )}
                 </div>
                 <ChevronDown
-                  className={`w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 transition-transform ${
+                  className={`w-4 h-4 text-[#8e8e93] shrink-0 transition-transform duration-200 ${
                     openSidebarSections.district ? 'rotate-180' : ''
                   }`}
                   aria-hidden="true"
@@ -852,15 +1051,15 @@ export default function App() {
               </button>
 
               {openSidebarSections.district && (
-                <div className="p-3 space-y-3 bg-white dark:bg-slate-900">
-                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md">
+                <div className="px-3.5 pb-3.5 pt-2.5 space-y-3 border-t border-black/[0.05] dark:border-white/[0.06]">
+                  <div className="grid grid-cols-2 gap-0.5 p-1 bg-black/[0.055] dark:bg-white/[0.08] rounded-xl">
                     <button
                       type="button"
                       onClick={() => handleAoiModeChange('fao-gaul-buffer')}
-                      className={`px-2 py-1.5 text-center text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                      className={`px-2 py-1.5 text-center text-[11.5px] font-semibold rounded-[9px] transition-all cursor-pointer ${
                         isGaul
-                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.1)]'
+                          : 'text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white'
                       }`}
                     >
                       Distrito (GAUL)
@@ -868,10 +1067,10 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleAoiModeChange('point-buffer')}
-                      className={`px-2 py-1.5 text-center text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                      className={`px-2 py-1.5 text-center text-[11.5px] font-semibold rounded-[9px] transition-all cursor-pointer ${
                         !isGaul
-                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.1)]'
+                          : 'text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white'
                       }`}
                     >
                       Punto + Radio
@@ -887,20 +1086,25 @@ export default function App() {
                         >
                           Departamento
                         </label>
-                        <select
+                        <CustomSelect
                           id="dept-select"
+                          ariaLabel="Departamento"
                           value={deptFilter}
-                          onChange={(e) => handleDepartmentChange(e.target.value)}
+                          onChange={(val) => handleDepartmentChange(val)}
                           disabled={config.useCustomDistrictName}
-                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 disabled:opacity-50"
-                        >
-                          <option value="Todos">Todos ({PARAGUAY_DISTRICTS.length} distritos)</option>
-                          {PARAGUAY_DEPARTMENTS.map((dept) => (
-                            <option key={dept} value={dept}>
-                              {dept}
-                            </option>
-                          ))}
-                        </select>
+                          options={[
+                            {
+                              value: 'Todos',
+                              label: `Todos (${PARAGUAY_DISTRICTS.length} distritos)`,
+                            },
+                            ...PARAGUAY_DEPARTMENTS.map((dept) => ({
+                              value: dept,
+                              label: dept,
+                            })),
+                          ]}
+                          searchPlaceholder="Buscar departamento..."
+                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#1c1f29] border border-black/[0.12] dark:border-white/[0.14] rounded-xl text-[#1d1d1f] dark:text-[#f5f5f7]"
+                        />
                       </div>
 
                       <div>
@@ -910,19 +1114,20 @@ export default function App() {
                         >
                           Distrito específico
                         </label>
-                        <select
+                        <CustomSelect
                           id="district-select"
+                          ariaLabel="Distrito específico"
                           value={config.districtId}
-                          onChange={(e) => handleSelectDistrict(e.target.value)}
+                          onChange={(val) => handleSelectDistrict(val)}
                           disabled={config.useCustomDistrictName}
-                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 disabled:opacity-50"
-                        >
-                          {filteredDistricts.map((dist) => (
-                            <option key={dist.id} value={dist.id}>
-                              {dist.name} — {dist.department}
-                            </option>
-                          ))}
-                        </select>
+                          options={filteredDistricts.map((dist) => ({
+                            value: dist.id,
+                            label: dist.name,
+                            sublabel: dist.department,
+                          }))}
+                          searchPlaceholder="Buscar distrito..."
+                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#1c1f29] border border-black/[0.12] dark:border-white/[0.14] rounded-xl text-[#1d1d1f] dark:text-[#f5f5f7]"
+                        />
                       </div>
 
                       <div
@@ -1003,21 +1208,23 @@ export default function App() {
                         >
                           Punto de referencia
                         </label>
-                        <select
+                        <CustomSelect
                           id="preset-select"
+                          ariaLabel="Punto de referencia"
                           value={selectedPresetId}
-                          onChange={(e) => handlePresetChange(e.target.value)}
-                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600"
-                        >
-                          {ASUNCION_PRESETS.map((preset) => (
-                            <option key={preset.id} value={preset.id}>
-                              {preset.label}
-                            </option>
-                          ))}
-                          {selectedPresetId === 'custom' && (
-                            <option value="custom">Coordenadas personalizadas</option>
-                          )}
-                        </select>
+                          onChange={(val) => handlePresetChange(val)}
+                          options={[
+                            ...ASUNCION_PRESETS.map((preset) => ({
+                              value: preset.id,
+                              label: preset.label,
+                            })),
+                            ...(selectedPresetId === 'custom'
+                              ? [{value: 'custom', label: 'Coordenadas personalizadas'}]
+                              : []),
+                          ]}
+                          searchable={false}
+                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#1c1f29] border border-black/[0.12] dark:border-white/[0.14] rounded-xl text-[#1d1d1f] dark:text-[#f5f5f7]"
+                        />
                       </div>
 
                       <div className="grid grid-cols-2 gap-2">
@@ -1078,28 +1285,28 @@ export default function App() {
               )}
             </div>
 
-            {/* Accordion 2: Cota del Río y Buffer */}
-            <div className="border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
+            {/* Accordion 2: Cota del río y alcance */}
+            <div className="rounded-2xl border border-black/[0.065] dark:border-white/[0.08] bg-white dark:bg-[#171922] overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.025)]">
               <button
                 type="button"
                 aria-expanded={openSidebarSections.hydro}
                 onClick={() =>
                   setOpenSidebarSections((prev) => ({...prev, hydro: !prev.hydro}))
                 }
-                className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
+                className="w-full px-3.5 py-2.5 hover:bg-black/[0.025] dark:hover:bg-white/[0.04] flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                    2. Cota del río y buffer
+                  <div className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                    Cota del río y alcance
                   </div>
                   {!openSidebarSections.hydro && (
-                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
-                      Cota {config.riverBaselineM.toFixed(2)} m · {isGaul ? 'Buffer' : 'Radio'} {config.radiusKm.toFixed(1)} km
+                    <div className="text-[11px] font-mono tabular-nums text-[#6e6e73] dark:text-[#a1a1aa] mt-0.5">
+                      {config.riverBaselineM.toFixed(2)} m · {isGaul ? 'Buffer' : 'Radio'} {config.radiusKm.toFixed(1)} km
                     </div>
                   )}
                 </div>
                 <ChevronDown
-                  className={`w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 transition-transform ${
+                  className={`w-4 h-4 text-[#8e8e93] shrink-0 transition-transform duration-200 ${
                     openSidebarSections.hydro ? 'rotate-180' : ''
                   }`}
                   aria-hidden="true"
@@ -1107,7 +1314,7 @@ export default function App() {
               </button>
 
               {openSidebarSections.hydro && (
-                <div className="p-3 space-y-4 bg-white dark:bg-slate-900">
+                <div className="px-3.5 pb-3.5 pt-2.5 space-y-4 border-t border-black/[0.05] dark:border-white/[0.06]">
                   {/* River / flood baseline level */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
@@ -1234,28 +1441,28 @@ export default function App() {
               )}
             </div>
 
-            {/* Accordion 3: Capas topográficas y GEE (Collapsed by default to keep map clean) */}
-            <div className="border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
+            {/* Accordion 3: Relieve y capas */}
+            <div className="rounded-2xl border border-black/[0.065] dark:border-white/[0.08] bg-white dark:bg-[#171922] overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.025)]">
               <button
                 type="button"
                 aria-expanded={openSidebarSections.layers}
                 onClick={() =>
                   setOpenSidebarSections((prev) => ({...prev, layers: !prev.layers}))
                 }
-                className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
+                className="w-full px-3.5 py-2.5 hover:bg-black/[0.025] dark:hover:bg-white/[0.04] flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                    3. Relieve y capas del visor
+                  <div className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                    Relieve y capas
                   </div>
                   {!openSidebarSections.layers && (
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      {activeTopographicLayerCount} capa{activeTopographicLayerCount === 1 ? '' : 's'} activa{activeTopographicLayerCount === 1 ? '' : 's'} · Módulos GEE
+                    <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1aa] mt-0.5">
+                      {activeTopographicLayerCount} capa{activeTopographicLayerCount === 1 ? '' : 's'} activa{activeTopographicLayerCount === 1 ? '' : 's'} · Earth Engine
                     </div>
                   )}
                 </div>
                 <ChevronDown
-                  className={`w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 transition-transform ${
+                  className={`w-4 h-4 text-[#8e8e93] shrink-0 transition-transform duration-200 ${
                     openSidebarSections.layers ? 'rotate-180' : ''
                   }`}
                   aria-hidden="true"
@@ -1263,7 +1470,7 @@ export default function App() {
               </button>
 
               {openSidebarSections.layers && (
-                <div className="p-3 space-y-2 bg-white dark:bg-slate-900">
+                <div className="px-3.5 pb-3.5 pt-2.5 space-y-2 border-t border-black/[0.05] dark:border-white/[0.06]">
                   <div
                     onClick={() =>
                       setConfig((prev) => ({
@@ -1405,24 +1612,117 @@ export default function App() {
           {/* Main Workspace Canvas */}
           <main
             id="workspace-main"
-            className="flex-1 min-w-0 px-4 sm:px-6 py-4 space-y-4"
+            className="flex-1 min-w-0 px-3 sm:px-6 py-3 sm:py-5 space-y-3.5 sm:space-y-5"
           >
-            {/* Compact Contextual Heading + Quiet Unboxed Telemetry */}
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 pb-3 border-b border-slate-200 dark:border-slate-800">
+            {viewMode === 'simplified' && (
+              <div
+                className={`${
+                  simpleTab === 'resumen' ? 'hidden lg:flex' : 'flex'
+                } max-w-5xl mx-auto w-full flex-col sm:flex-row sm:items-center justify-between gap-2.5`}
+              >
+                {/* Desktop segmented menu (on mobile, bottom tab bar provides the same 5 tabs without duplication) */}
+                <nav
+                  aria-label="Secciones de vista simplificada"
+                  className="hidden lg:inline-flex items-center gap-0.5 p-1 rounded-2xl bg-black/[0.055] dark:bg-white/[0.08] max-w-full"
+                >
+                  {(
+                    [
+                      {id: 'resumen' as const, label: 'Resumen', icon: LayoutGrid},
+                      {id: 'mapa' as const, label: 'Mapa', icon: MapIcon},
+                      {id: 'hidrologia' as const, label: 'Río', icon: Activity},
+                      {id: 'lluvia-cauces' as const, label: 'Lluvias', icon: CloudRain},
+                      {id: 'refugios' as const, label: 'Refugios', icon: Building2},
+                    ] as const
+                  ).map((item) => {
+                    const Icon = item.icon;
+                    const active = simpleTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => openSimpleTab(item.id)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[11px] text-[12.5px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.1)]'
+                            : 'text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                {/* Compact city switcher shown on non-resumen simplified tabs */}
+                {simpleTab !== 'resumen' && (
+                  <div className="w-full sm:w-[225px] shrink-0">
+                    <CustomSelect
+                      ariaLabel="Seleccionar ciudad o distrito"
+                      value={selectedDistrict.id}
+                      onChange={(val) => handleSelectDistrict(val)}
+                      align="right"
+                      leadingIcon={
+                        <MapPin
+                          className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]"
+                          aria-hidden="true"
+                        />
+                      }
+                      options={sortedDistrictsForSimple.map((d) => ({
+                        value: d.id,
+                        label: d.name,
+                        sublabel: d.department,
+                      }))}
+                      searchPlaceholder="Buscar ciudad..."
+                      className="w-full px-3 py-2 sm:py-1.5 rounded-xl bg-white/95 dark:bg-[#171922] border border-black/[0.09] dark:border-white/[0.12] text-[13px] sm:text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] shadow-xs"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {viewMode === 'simplified' && simpleTab === 'resumen' && (
+              <SimplifiedView
+                district={selectedDistrict}
+                districts={PARAGUAY_DISTRICTS}
+                onSelectDistrict={handleSelectDistrict}
+                liveHydro={liveHydroSummary}
+                liveMap={liveMapSummary}
+                ineStats={ineStats}
+                shelters={evaluatedSheltersForMap}
+                onOpenSimpleTab={(tab) => openSimpleTab(tab)}
+              />
+            )}
+
+            <div
+              className={
+                viewMode === 'simplified' && simpleTab === 'resumen'
+                  ? 'hidden'
+                  : viewMode === 'simplified'
+                    ? 'max-w-5xl mx-auto w-full space-y-3.5 sm:space-y-5'
+                    : 'space-y-3.5 sm:space-y-5'
+              }
+            >
+            {/* Compact Contextual Heading + Quiet Unboxed Telemetry (Technical Mode) */}
+            {viewMode === 'technical' && (
+            <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-2 pb-3 sm:pb-3.5 border-b border-black/[0.065] dark:border-white/[0.08]">
               <div className="min-w-0">
-                <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
-                  {activeTabMeta[activeTab].label} ·{' '}
-                  {isGaul
-                    ? `${activeDistrictName}${config.radiusKm > 0 ? ` + ${config.radiusKm.toFixed(1)} km` : ''}`
-                    : `Radio ${config.radiusKm.toFixed(1)} km`}
+                <h1 className="text-[17px] sm:text-[22px] font-bold tracking-[-0.02em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-snug text-balance">
+                  {activeTabMeta[activeTab].label}
+                  <span className="font-normal text-[#8e8e93] mx-1.5">·</span>
+                  <span className="font-semibold">
+                    {isGaul
+                      ? `${activeDistrictName}${config.radiusKm > 0 ? ` + ${config.radiusKm.toFixed(1)} km` : ''}`
+                      : `Radio ${config.radiusKm.toFixed(1)} km`}
+                  </span>
                 </h1>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-[12px] leading-relaxed text-[#6e6e73] dark:text-[#a1a1aa] mt-1 font-mono tabular-nums">
                   <span className="font-sans">Sistema {selectedDistrict.riverSystem}</span>
-                  <span aria-hidden="true">·</span>
+                  <span className="opacity-50" aria-hidden="true">·</span>
                   <span>~{totalAreaKm2.toFixed(0)} km²</span>
-                  <span aria-hidden="true">·</span>
+                  <span className="opacity-50" aria-hidden="true">·</span>
                   <span>{selectedDistrict.minElevM}–{selectedDistrict.maxElevM} m s.n.m.</span>
-                  <span aria-hidden="true">·</span>
+                  <span className="opacity-50" aria-hidden="true">·</span>
                   <span className="inline-flex items-center">
                     {ineStats ? (
                       `${ineStats.populationTotal.toLocaleString('es-PY')} hab. (INE 2022)`
@@ -1438,8 +1738,8 @@ export default function App() {
                     liveMapSummary &&
                     liveMapSummary.estimatedPopAtRiskTotal > 0 && (
                       <>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-red-700 dark:text-red-400 font-semibold">
+                        <span className="opacity-50" aria-hidden="true">·</span>
+                        <span className="text-[#d70015] dark:text-[#ff453a] font-semibold">
                           ~{liveMapSummary.estimatedPopAtRiskTotal.toLocaleString('es-PY')} hab. en riesgo
                         </span>
                       </>
@@ -1448,9 +1748,9 @@ export default function App() {
               </div>
 
               {/* Compact inline live hydrology strip */}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs shrink-0">
-                <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 font-mono tabular-nums">
-                  <Waves className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] shrink-0">
+                <span className="inline-flex items-center gap-1.5 text-[#1d1d1f] dark:text-[#e5e5ea] font-mono tabular-nums">
+                  <Waves className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff] shrink-0" aria-hidden="true" />
                   {liveHydroSummary.dmhStation ? (
                     `${liveHydroSummary.dmhStation} ${
                       liveHydroSummary.dmhLevelM != null
@@ -1465,10 +1765,10 @@ export default function App() {
                     <span className="ui-skeleton h-3 w-28" aria-label="Sincronizando DMH" />
                   )}
                 </span>
-                <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">
+                <span className="text-black/20 dark:text-white/20 hidden sm:inline" aria-hidden="true">
                   ·
                 </span>
-                <span className="inline-flex items-center text-slate-600 dark:text-slate-400 font-mono tabular-nums">
+                <span className="inline-flex items-center text-[#6e6e73] dark:text-[#a1a1aa] font-mono tabular-nums">
                   {liveHydroSummary.glofasDischargeM3s != null ? (
                     `GloFAS ${Math.round(liveHydroSummary.glofasDischargeM3s).toLocaleString('es-PY')} m³/s${
                       liveHydroSummary.glofasForecastPeakM3s != null
@@ -1483,16 +1783,24 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('hidrologia')}
-                    className="font-sans text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
+                    className="font-sans text-[12px] font-semibold text-[#0071e3] dark:text-[#2997ff] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
                   >
                     Ver series →
                   </button>
                 )}
               </div>
             </div>
+            )}
 
             {/* Tab 2 (Mounted continuously so DMH + GloFAS stay synced across tabs & exports) */}
-            <div className={activeTab === 'hidrologia' ? 'block ui-fade-in' : 'hidden'}>
+            <div
+              className={
+                (viewMode === 'technical' && activeTab === 'hidrologia') ||
+                (viewMode === 'simplified' && simpleTab === 'hidrologia')
+                  ? 'block ui-fade-in'
+                  : 'hidden'
+              }
+            >
               <HydrologyLivePanel
                 district={selectedDistrict}
                 currentBaselineM={config.riverBaselineM}
@@ -1504,21 +1812,40 @@ export default function App() {
                   }))
                 }
                 onLiveSummaryChange={setLiveHydroSummary}
+                simplified={viewMode === 'simplified'}
               />
             </div>
 
             {/* Tab 3: Crossing Seeds, Waterways & DMH Rainfall Time-to-Impact */}
-            <div className={activeTab === 'lluvia-cauces' ? 'block ui-fade-in' : 'hidden'}>
+            <div
+              className={
+                (viewMode === 'technical' && activeTab === 'lluvia-cauces') ||
+                (viewMode === 'simplified' && simpleTab === 'lluvia-cauces')
+                  ? 'block'
+                  : 'hidden'
+              }
+            >
               <RainfallCrossingsPanel
                 district={selectedDistrict}
                 riverBaselineM={config.riverBaselineM}
                 liveHydro={liveHydroSummary}
-                isVisible={activeTab === 'lluvia-cauces'}
+                isVisible={
+                  (viewMode === 'technical' && activeTab === 'lluvia-cauces') ||
+                  (viewMode === 'simplified' && simpleTab === 'lluvia-cauces')
+                }
+                simplified={viewMode === 'simplified'}
               />
             </div>
 
             {/* Tab 4: Refugios & Albergues (Static Real-Time Source + Excel Verification) */}
-            <div className={activeTab === 'refugios' ? 'block ui-fade-in' : 'hidden'}>
+            <div
+              className={
+                (viewMode === 'technical' && activeTab === 'refugios') ||
+                (viewMode === 'simplified' && simpleTab === 'refugios')
+                  ? 'block'
+                  : 'hidden'
+              }
+            >
               <RefugiosPanel
                 district={selectedDistrict}
                 riverBaselineM={config.riverBaselineM}
@@ -1533,14 +1860,23 @@ export default function App() {
                 sheetSyncNotice={sheetSyncNotice}
                 sheetSyncError={sheetSyncError}
                 onSyncGoogleSheetNow={syncFromGoogleSheet}
-                isVisible={activeTab === 'refugios'}
+                isVisible={
+                  (viewMode === 'technical' && activeTab === 'refugios') ||
+                  (viewMode === 'simplified' && simpleTab === 'refugios')
+                }
+                simplified={viewMode === 'simplified'}
               />
             </div>
 
             {/* Tab 1: Interactive Satellite Map & Profile */}
             <section
               id="mapa-topografico"
-              className={activeTab === 'mapa' ? 'block ui-fade-in' : 'hidden'}
+              className={
+                (viewMode === 'technical' && activeTab === 'mapa') ||
+                (viewMode === 'simplified' && simpleTab === 'mapa')
+                  ? 'block'
+                  : 'hidden'
+              }
             >
               <AsuncionTopoCanvas
                 aoiMode={config.aoiMode}
@@ -1585,18 +1921,22 @@ export default function App() {
                 onSatelliteTelemetryChange={setSatelliteTelemetry}
                 onExportSatelliteCsv={handleExportSatelliteCsv}
                 shelters={evaluatedSheltersForMap}
-                isVisible={activeTab === 'mapa'}
+                isVisible={
+                  (viewMode === 'technical' && activeTab === 'mapa') ||
+                  (viewMode === 'simplified' && simpleTab === 'mapa')
+                }
+                simplified={viewMode === 'simplified'}
               />
             </section>
 
             {/* Tab 4: GEE Modules Configuration + Ready-to-run Script */}
-            {activeTab === 'gee' && (
-              <section id="codigo-gee" className="space-y-6">
-                <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg p-4 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+            {viewMode === 'technical' && activeTab === 'gee' && (
+              <section id="codigo-gee" className="space-y-5">
+                <div className="apple-surface rounded-2xl p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-black/[0.06] dark:border-white/[0.08]">
                     <div>
-                      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Módulos y Exportación del Script Earth Engine
+                      <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7]">
+                        Módulos y exportación del script Earth Engine
                       </h2>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                         Personaliza las capas, paneles y sistema de referencia incluidos en el código generado
@@ -1606,20 +1946,24 @@ export default function App() {
                       <label htmlFor="gee-crs-select" className="text-xs text-slate-600 dark:text-slate-400">
                         CRS exportación:
                       </label>
-                      <select
+                      <CustomSelect
                         id="gee-crs-select"
+                        ariaLabel="CRS exportación"
                         value={config.exportCrs}
-                        onChange={(e) =>
+                        align="right"
+                        searchable={false}
+                        onChange={(val) =>
                           setConfig((prev) => ({
                             ...prev,
-                            exportCrs: e.target.value as 'EPSG:32721' | 'EPSG:4326',
+                            exportCrs: val as 'EPSG:32721' | 'EPSG:4326',
                           }))
                         }
-                        className="px-2.5 py-1 text-xs font-mono bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md"
-                      >
-                        <option value="EPSG:32721">EPSG:32721 (UTM 21S)</option>
-                        <option value="EPSG:4326">EPSG:4326 (WGS 84)</option>
-                      </select>
+                        options={[
+                          {value: 'EPSG:32721', label: 'EPSG:32721 (UTM 21S)'},
+                          {value: 'EPSG:4326', label: 'EPSG:4326 (WGS 84)'},
+                        ]}
+                        className="px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-[#1c1f29] border border-black/[0.12] dark:border-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] rounded-xl min-w-[186px]"
+                      />
                     </div>
                   </div>
 
@@ -1785,14 +2129,14 @@ export default function App() {
             )}
 
             {/* Tab 3: Exposed Housing Sectors & Elevation Zones */}
-            {activeTab === 'viviendas' && (
+            {viewMode === 'technical' && activeTab === 'viviendas' && (
               <div className="space-y-6">
                 {/* Combined INE Census 2022 + HDX Buildings 2026 Calibration Card */}
-                <section className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden">
-                  <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
+                <section className="apple-surface rounded-2xl overflow-hidden">
+                  <div className="px-4 sm:px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa] dark:bg-white/[0.02] flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Población Oficial (INE Censo 2022) × Edificios HDX (2026) · {selectedDistrict.name}
+                      <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7]">
+                        Población oficial (INE 2022) × Edificios HDX (2026) · {selectedDistrict.name}
                       </h2>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                         Calibración demográfica directa desde el Portal Geoestadístico del INE (código {ineStats?.districtCode ?? 'distrital'}) aplicada a las edificaciones del visor
@@ -1900,10 +2244,10 @@ export default function App() {
 
                 <section
                   id="viviendas-2026"
-                  className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden"
+                  className="apple-surface rounded-2xl overflow-hidden"
                 >
-                  <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
-                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="px-4 sm:px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa] dark:bg-white/[0.02]">
+                    <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7]">
                       {selectedDistrict.id === 'asuncion'
                         ? 'Sectores con Viviendas en Peligro · Polígonos Base 2026 (Asunción)'
                         : `Análisis Habitacional Base 2026 · ${selectedDistrict.name} (${selectedDistrict.department})`}
@@ -1991,10 +2335,10 @@ export default function App() {
 
                 <section
                   id="pisos-altitudinales"
-                  className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden"
+                  className="apple-surface rounded-2xl overflow-hidden"
                 >
-                  <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
-                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="px-4 sm:px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa] dark:bg-white/[0.02]">
+                    <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7]">
                       Pisos Altitudinales Relativos ({activeDistrictName})
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -2060,49 +2404,81 @@ export default function App() {
                 </section>
               </div>
             )}
+            </div>
           </main>
         </div>
 
       {/* Quiet full-width legal disclaimer bar above footer */}
-      <div className="border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-100/80 dark:bg-[#0b101b]">
-        <div className="max-w-[1440px] mx-auto px-5 sm:px-6 py-2.5 flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400">
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+      <div className="border-t border-black/[0.06] dark:border-white/[0.08] bg-[#ececef]/70 dark:bg-[#0e1016]">
+        <div className="max-w-[1440px] mx-auto px-3.5 sm:px-6 py-2 flex items-start sm:items-center gap-2 text-[10.5px] sm:text-[11px] leading-snug text-[#6e6e73] dark:text-[#a1a1aa]">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
           <span>{LEGAL_DISCLAIMER_TEXT}</span>
         </div>
       </div>
 
       <footer
         id="fuentes-metodologia"
-        className="bg-[#121316] text-slate-200 border-t border-slate-800 pt-10 pb-6"
+        className="bg-[#0e0f13] text-slate-200 border-t border-white/[0.08] pt-6 sm:pt-9 pb-[calc(env(safe-area-inset-bottom,0px)+76px)] lg:pb-8"
       >
-        <div className="max-w-[1440px] mx-auto px-5 sm:px-6">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6">
+          {viewMode === 'simplified' ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-400">
+              <div className="space-y-2">
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex items-center overflow-hidden h-7 shrink-0">
+                    <img
+                      src={`${import.meta.env.BASE_URL}assets/aistudio/GEOLab_letras_blancas_ce69944a.png`}
+                      alt="Agencia Espacial del Paraguay"
+                      className="h-[57px] w-auto max-w-none object-contain shrink-0"
+                    />
+                  </span>
+                  <span className="h-5 w-px bg-white/15 shrink-0" aria-hidden="true" />
+                  <img
+                    src={`${import.meta.env.BASE_URL}assets/aistudio/GEO_Lab_fondo_blanco_49b48acd.png`}
+                    alt="GEO Lab"
+                    className="h-6 w-auto object-contain"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed max-w-md">
+                  Información de referencia basada en datos abiertos. Ante emergencias seguí los avisos oficiales de la DMH y la SEN.
+                </p>
+              </div>
+              <div className="text-[11px] text-slate-400 sm:text-right shrink-0">
+                <div>© 2026 Agencia Espacial del Paraguay · GEO Lab</div>
+                <div className="text-slate-500 mt-0.5">Asunción, Paraguay</div>
+              </div>
+            </div>
+          ) : (
+            <>
           {/* Top Brand + Mission Tagline + Quick Action */}
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-white/10">
-            <div className="space-y-4 max-w-2xl">
-              <div className="flex flex-wrap items-center gap-4">
-                <img
-                  src={`${import.meta.env.BASE_URL}assets/aistudio/GEOLab_letras_blancas_ce69944a.png`}
-                  alt="Agencia Espacial del Paraguay"
-                  className="h-8 w-auto object-contain"
-                />
-                <span className="h-6 w-px bg-white/15 shrink-0" aria-hidden="true" />
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 sm:gap-6 pb-5 sm:pb-8 border-b border-white/10">
+            <div className="space-y-3 sm:space-y-4 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+                <span className="inline-flex items-center overflow-hidden h-7 sm:h-9 shrink-0">
+                  <img
+                    src={`${import.meta.env.BASE_URL}assets/aistudio/GEOLab_letras_blancas_ce69944a.png`}
+                    alt="Agencia Espacial del Paraguay"
+                    className="h-[57px] sm:h-[73px] w-auto max-w-none object-contain shrink-0"
+                  />
+                </span>
+                <span className="h-5 sm:h-6 w-px bg-white/15 shrink-0" aria-hidden="true" />
                 <img
                   src={`${import.meta.env.BASE_URL}assets/aistudio/GEO_Lab_fondo_blanco_49b48acd.png`}
                   alt="GEO Lab"
-                  className="h-7 w-auto object-contain"
+                  className="h-6 sm:h-8 w-auto object-contain"
                 />
               </div>
 
-              <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white leading-snug text-balance">
+              <h2 className="text-[15px] sm:text-xl font-bold tracking-tight text-white leading-snug text-balance">
                 Vigilancia hidroespacial, riesgo altitudinal y teledetección
                 operativa para el territorio paraguayo.
               </h2>
 
-              <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <button
                   type="button"
                   onClick={() => openWorkspaceTab('gee')}
-                  className="inline-flex items-center gap-1.5 bg-white text-[#121316] hover:bg-slate-200 font-semibold text-xs px-4 py-2 rounded-md transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 bg-white text-[#121316] hover:bg-slate-200 font-semibold text-xs px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full transition-colors cursor-pointer"
                 >
                   Generar Script Earth Engine
                   <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2110,39 +2486,57 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => openWorkspaceTab('mapa')}
-                  className="inline-flex items-center gap-1.5 border border-white/20 text-slate-200 hover:bg-white/10 font-medium text-xs px-4 py-2 rounded-md transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 border border-white/20 text-slate-200 hover:bg-white/10 font-medium text-xs px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full transition-colors cursor-pointer"
                 >
                   Volver al mapa
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-8 gap-y-4 text-xs border-t md:border-t-0 pt-5 md:pt-0 border-white/10 shrink-0">
+            <div className="grid grid-cols-3 gap-x-4 sm:gap-x-8 gap-y-2 text-[11px] sm:text-xs border-t md:border-t-0 pt-4 md:pt-0 border-white/10 shrink-0">
               <div>
-                <div className="text-slate-400">Resolución DEM</div>
-                <div className="text-base font-mono font-semibold text-white mt-0.5">
+                <div className="text-slate-400">Resolución</div>
+                <div className="text-[13px] sm:text-base font-semibold tabular-nums text-white mt-0.5">
                   30 m / px
                 </div>
               </div>
               <div>
-                <div className="text-slate-400">Cadencia DMH / GloFAS</div>
-                <div className="text-base font-mono font-semibold text-white mt-0.5">
+                <div className="text-slate-400">Cadencia</div>
+                <div className="text-[13px] sm:text-base font-semibold tabular-nums text-white mt-0.5">
                   10–15 min
                 </div>
               </div>
               <div>
-                <div className="text-slate-400">Factor Censal INE</div>
-                <div className="text-base font-mono font-semibold text-white mt-0.5">
+                <div className="text-slate-400">Censo INE</div>
+                <div className="text-[13px] sm:text-base font-semibold tabular-nums text-white mt-0.5">
                   {ineStats
                     ? `${ineStats.personsPerTotalDwelling.toFixed(2)} hab/viv`
-                    : 'Censo 2022'}
+                    : '2022'}
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Multi-Column Sources, Technical Parameters & Sections */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-8 py-10 border-b border-white/10 text-sm">
+          {/* Mobile compact collapsible sources & methodology */}
+          <details className="sm:hidden border-b border-white/10 group">
+            <summary className="py-3 flex items-center justify-between text-xs font-semibold text-slate-200 cursor-pointer list-none">
+              <span>Ver fuentes y metodología técnica</span>
+              <ChevronDown className="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="pb-4 space-y-3 text-[11.5px] text-slate-300 leading-relaxed">
+              <div>
+                <div className="text-slate-400 font-medium mb-1">Fuentes principales</div>
+                <p>NASA/USGS SRTM 30 m · DMH/DINAC Paraguay · Copernicus GloFAS v4 · GEOGLOWS v2 · Sentinel-1/2 · NASA POWER GPM · INE Censo 2022 · HDX Buildings 2026 · OpenStreetMap.</p>
+              </div>
+              <div>
+                <div className="text-slate-400 font-medium mb-1">Metodología</div>
+                <p>Índice IRI = 0.62·Cota + 0.23·Pendiente + 0.15·Crecida. Umbral crítico: &lt; +6.0 m sobre cota local. CRS EPSG:4326 / EPSG:32721.</p>
+              </div>
+            </div>
+          </details>
+
+          {/* Multi-Column Sources, Technical Parameters & Sections (Desktop/Tablet) */}
+          <div className="hidden sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-8 py-10 border-b border-white/10 text-sm">
             <div className="space-y-3">
               <h3 className="text-xs font-medium text-slate-400 tracking-wide">
                 Fuentes Satelitales e Hídricas
@@ -2336,30 +2730,129 @@ export default function App() {
           </div>
 
           {/* Bottom Copyright & Legal Disclaimer */}
-          <div className="pt-6 pb-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs text-slate-400">
-            <div className="space-y-1">
+          <div className="pt-4 sm:pt-6 pb-1 sm:pb-4 flex flex-col lg:flex-row lg:items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-400">
+            <div className="space-y-0.5">
               <span>
                 © 2026 Agencia Espacial del Paraguay (AEP) · GEO Lab
               </span>
-              <p className="text-[11px] text-amber-300/90">
+              <p className="text-[10.5px] sm:text-[11px] text-amber-300/90">
                 Herramienta técnica de monitoreo y referencia hidroespacial. No constituye alerta oficial (DMH / SEN).
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono">
+            <div className="hidden sm:flex flex-wrap items-center gap-x-5 gap-y-1">
               <span>Asunción, Paraguay</span>
               <span>Base cartográfica oficial &amp; satélite abierto</span>
             </div>
           </div>
 
-          {/* Large Footer Wordmark */}
+          {/* Large Footer Wordmark (Desktop/Tablet only) */}
           <div
             aria-hidden="true"
-            className="select-none pointer-events-none pt-3 text-center font-extrabold tracking-tight text-white/[0.045] leading-[0.88] text-[clamp(2.5rem,9vw,7rem)] whitespace-nowrap overflow-hidden"
+            className="hidden sm:block select-none pointer-events-none pt-3 text-center font-extrabold tracking-tight text-white/[0.045] leading-[0.88] text-[clamp(2.5rem,9vw,7rem)] whitespace-nowrap overflow-hidden"
           >
             monitor hídrico
           </div>
+            </>
+          )}
         </div>
       </footer>
+
+      {/* iOS-style Fixed Bottom Tab Bar for Mobile Ergonomics */}
+      <nav
+        aria-label="Navegación principal móvil"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-[1100] apple-glass border-t border-black/[0.08] dark:border-white/[0.1] pb-safe"
+      >
+        {viewMode === 'simplified' ? (
+          <div className="grid grid-cols-5 h-[56px] items-center">
+            {(
+              [
+                {id: 'resumen' as const, label: 'Resumen', icon: LayoutGrid},
+                {id: 'mapa' as const, label: 'Mapa', icon: MapIcon},
+                {id: 'hidrologia' as const, label: 'Río', icon: Activity},
+                {id: 'lluvia-cauces' as const, label: 'Lluvias', icon: CloudRain},
+                {id: 'refugios' as const, label: 'Refugios', icon: Building2},
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = simpleTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => openSimpleTab(item.id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] active:scale-95 transition-all cursor-pointer ${
+                    active
+                      ? 'text-[#0071e3] dark:text-[#2997ff]'
+                      : 'text-[#6e6e73] dark:text-[#8e8e93]'
+                  }`}
+                >
+                  <Icon
+                    className="w-[20px] h-[20px]"
+                    strokeWidth={active ? 2.25 : 1.75}
+                    aria-hidden="true"
+                  />
+                  <span className={`text-[10px] tracking-tight leading-none ${active ? 'font-semibold' : 'font-medium'}`}>
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+        <div className="grid grid-cols-5 h-[56px] items-center">
+          {(
+            [
+              {id: 'mapa' as const, label: 'Mapa', icon: MapIcon},
+              {id: 'hidrologia' as const, label: 'Hidrología', icon: Activity},
+              {id: 'lluvia-cauces' as const, label: 'Cruces', icon: CloudRain},
+              {id: 'refugios' as const, label: 'Refugios', icon: Building2},
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => openWorkspaceTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] active:scale-95 transition-all cursor-pointer ${
+                  active
+                    ? 'text-[#0071e3] dark:text-[#2997ff]'
+                    : 'text-[#6e6e73] dark:text-[#8e8e93]'
+                }`}
+              >
+                <Icon
+                  className="w-[20px] h-[20px]"
+                  strokeWidth={active ? 2.25 : 1.75}
+                  aria-hidden="true"
+                />
+                <span className={`text-[10px] tracking-tight leading-none ${active ? 'font-semibold' : 'font-medium'}`}>
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] active:scale-95 transition-all cursor-pointer ${
+              mobileNavOpen || activeTab === 'viviendas' || activeTab === 'gee'
+                ? 'text-[#0071e3] dark:text-[#2997ff]'
+                : 'text-[#6e6e73] dark:text-[#8e8e93]'
+            }`}
+          >
+            <SlidersHorizontal
+              className="w-[20px] h-[20px]"
+              strokeWidth={mobileNavOpen || activeTab === 'viviendas' || activeTab === 'gee' ? 2.25 : 1.75}
+              aria-hidden="true"
+            />
+            <span className={`text-[10px] tracking-tight leading-none ${mobileNavOpen || activeTab === 'viviendas' || activeTab === 'gee' ? 'font-semibold' : 'font-medium'}`}>
+              Más
+            </span>
+          </button>
+        </div>
+        )}
+      </nav>
     </div>
   );
 }

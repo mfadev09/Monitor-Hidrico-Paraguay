@@ -20,6 +20,8 @@ import {
   Info,
   Layers,
   LocateFixed,
+  Maximize2,
+  Minimize2,
   Shield,
   SlidersHorizontal,
   Trash2,
@@ -105,6 +107,31 @@ import {
   type SatelliteBaselineMode,
 } from '../data/nationalHydroCalibration';
 
+const BARRIO_LOWER_CONNECTORS = new Set(['de', 'del', 'la', 'las', 'los', 'y']);
+
+function formatBarrioLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return trimmed
+    .toLowerCase()
+    .split(/(\s+)/)
+    .map((part, idx) => {
+      if (!part.trim()) return part;
+      if (idx > 0 && BARRIO_LOWER_CONNECTORS.has(part)) return part;
+      return part.replace(/(^|[\-/])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+    })
+    .join('');
+}
+
+function escapeTooltipHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export interface LiveMapSummary {
   activePointLabel: string;
   activeLat: number;
@@ -166,6 +193,7 @@ interface AsuncionTopoCanvasProps {
   onExportSatelliteCsv?: () => void;
   shelters?: EvaluatedShelter[];
   isVisible?: boolean;
+  simplified?: boolean;
 }
 
 type MapRenderMode = 'hypsometric' | 'flood-risk' | 'classes';
@@ -212,6 +240,7 @@ interface TerrariumRenderConfig {
   bfsResult: HydraulicFloodBfsResult | null;
   minElevM: number;
   maxElevM: number;
+  baseOpacity: number;
 }
 
 const BASEMAP_SOURCES: Record<
@@ -231,9 +260,9 @@ const BASEMAP_SOURCES: Record<
     maxZoom: 15,
   },
   osm: {
-    label: 'Mapa Vial (OSM)',
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '© OpenStreetMap contributors',
+    label: 'Mapa Vial (Esri)',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    attribution: '© Esri · OpenStreetMap contributors',
     maxZoom: 18,
   },
 };
@@ -267,7 +296,8 @@ class TerrariumOverlayLayer extends L.GridLayer {
       prev.customDemKey === nextCfg.customDemKey &&
       prev.bfsResult === nextCfg.bfsResult &&
       prev.minElevM === nextCfg.minElevM &&
-      prev.maxElevM === nextCfg.maxElevM
+      prev.maxElevM === nextCfg.maxElevM &&
+      prev.baseOpacity === nextCfg.baseOpacity
     ) {
       return;
     }
@@ -310,6 +340,9 @@ class TerrariumOverlayLayer extends L.GridLayer {
           (156543.03392 * Math.cos(latRad)) / Math.pow(2, coords.z);
 
         const elevArr = new Float32Array(w * h);
+        const baseAlpha = Math.round(
+          Math.max(0, Math.min(1, cfgSnapshot.baseOpacity)) * 255
+        );
         const hasCustomDem = Boolean(getCustomDemOverride());
         for (let py = 0; py < h; py++) {
           let pLat = 0;
@@ -467,32 +500,36 @@ class TerrariumOverlayLayer extends L.GridLayer {
               );
             }
 
+            let pixelAlpha = baseAlpha;
+            let isOverlayTint = false;
+
             if (useBfsOverlay && bfsState !== -1) {
               if (bfsState === 2) {
-                // Connected floodwater under selected cota hídrica — smooth pixel-sharp azure blue
-                rgb = [
-                  Math.round(rgb[0] * 0.22 + 14 * 0.78),
-                  Math.round(rgb[1] * 0.22 + 165 * 0.78),
-                  Math.round(rgb[2] * 0.22 + 233 * 0.78),
-                ];
+                // Connected floodwater under selected cota hídrica — keep crisp & vivid independent of SRTM opacity
+                rgb = [14, 165, 233];
+                pixelAlpha = Math.max(baseAlpha, 205);
+                isOverlayTint = true;
               } else if (
                 bfsState === 1 &&
                 cfgSnapshot.renderMode === 'flood-risk'
               ) {
-                rgb = [
-                  Math.round(rgb[0] * 0.30 + 23 * 0.70),
-                  Math.round(rgb[1] * 0.30 + 100 * 0.70),
-                  Math.round(rgb[2] * 0.30 + 173 * 0.70),
-                ];
+                rgb = [23, 100, 173];
+                pixelAlpha = Math.max(baseAlpha, 196);
+                isOverlayTint = true;
               } else if (
                 bfsState === 3 &&
                 cfgSnapshot.renderMode === 'flood-risk'
               ) {
-                rgb = [
-                  Math.round(rgb[0] * 0.62 + 202 * 0.38),
-                  Math.round(rgb[1] * 0.62 + 138 * 0.38),
-                  Math.round(rgb[2] * 0.62 + 4 * 0.38),
-                ];
+                rgb =
+                  baseAlpha < 40
+                    ? [202, 138, 4]
+                    : [
+                        Math.round(rgb[0] * 0.5 + 202 * 0.5),
+                        Math.round(rgb[1] * 0.5 + 138 * 0.5),
+                        Math.round(rgb[2] * 0.5 + 4 * 0.5),
+                      ];
+                pixelAlpha = Math.max(baseAlpha, 140);
+                isOverlayTint = true;
               }
             }
 
@@ -508,28 +545,43 @@ class TerrariumOverlayLayer extends L.GridLayer {
                 const handVal = bfsHandArr[bfsRowOffset + hGx];
                 if (!Number.isNaN(handVal) && handVal <= 2.5 && slopeDeg <= 8.5) {
                   if (handVal <= 1.2) {
-                    // Critical pluvial/arroyo corridor (magenta-violet)
-                    rgb = [
-                      Math.round(rgb[0] * 0.26 + 192 * 0.74),
-                      Math.round(rgb[1] * 0.26 + 38 * 0.74),
-                      Math.round(rgb[2] * 0.26 + 211 * 0.74),
-                    ];
+                    // Critical pluvial/arroyo corridor (magenta-violet) — independent of SRTM opacity
+                    rgb =
+                      baseAlpha < 40
+                        ? [192, 38, 211]
+                        : [
+                            Math.round(rgb[0] * 0.22 + 192 * 0.78),
+                            Math.round(rgb[1] * 0.22 + 38 * 0.78),
+                            Math.round(rgb[2] * 0.22 + 211 * 0.78),
+                          ];
+                    pixelAlpha = Math.max(baseAlpha, 200);
+                    isOverlayTint = true;
                   } else {
-                    // Secondary low-HAND pluvial basin (soft purple)
-                    rgb = [
-                      Math.round(rgb[0] * 0.45 + 168 * 0.55),
-                      Math.round(rgb[1] * 0.45 + 85 * 0.55),
-                      Math.round(rgb[2] * 0.45 + 247 * 0.55),
-                    ];
+                    // Secondary low-HAND pluvial basin (soft purple) — independent of SRTM opacity
+                    rgb =
+                      baseAlpha < 40
+                        ? [168, 85, 247]
+                        : [
+                            Math.round(rgb[0] * 0.35 + 168 * 0.65),
+                            Math.round(rgb[1] * 0.35 + 85 * 0.65),
+                            Math.round(rgb[2] * 0.35 + 247 * 0.65),
+                          ];
+                    pixelAlpha = Math.max(baseAlpha, 165);
+                    isOverlayTint = true;
                   }
                 }
               }
             }
 
+            if (pixelAlpha === 0) {
+              continue;
+            }
+
             if (
               cfgSnapshot.highlightSafeZones &&
               isSafe &&
-              cfgSnapshot.renderMode !== 'flood-risk'
+              cfgSnapshot.renderMode !== 'flood-risk' &&
+              !isOverlayTint
             ) {
               rgb = [
                 Math.round(rgb[0] * 0.52 + 0 * 0.48),
@@ -567,7 +619,12 @@ class TerrariumOverlayLayer extends L.GridLayer {
             let g = Math.min(255, Math.round(rgb[1] * shade));
             let b = Math.min(255, Math.round(rgb[2] * shade));
 
-            if (cfgSnapshot.showContours && px < w - 1 && py < h - 1) {
+            if (
+              cfgSnapshot.showContours &&
+              baseAlpha > 0 &&
+              px < w - 1 &&
+              py < h - 1
+            ) {
               const bin = Math.floor(elev / cfgSnapshot.contourIntervalM);
               const binR = Math.floor(
                 elevArr[idx + 1] / cfgSnapshot.contourIntervalM
@@ -586,7 +643,7 @@ class TerrariumOverlayLayer extends L.GridLayer {
             outData[pOut] = r;
             outData[pOut + 1] = g;
             outData[pOut + 2] = b;
-            outData[pOut + 3] = 255;
+            outData[pOut + 3] = pixelAlpha;
           }
         }
 
@@ -839,6 +896,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
   onExportSatelliteCsv,
   shelters = [],
   isVisible = true,
+  simplified = false,
 }) => {
   const mapWrapperRef = useRef<HTMLDivElement | null>(null);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -859,15 +917,58 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
   const queriedBuildingBoxesRef = useRef<Set<string>>(new Set());
   const buildingsBoxCacheRef = useRef<Map<string, RealBuildingFootprint[]>>(new Map());
   const buildingsAbortRef = useRef<AbortController | null>(null);
+  const pendingFitRef = useRef<boolean>(false);
+  const isVisibleRef = useRef<boolean>(isVisible);
+  isVisibleRef.current = isVisible;
+  const [mapVersion, setMapVersion] = useState<number>(0);
+  const savedViewRef = useRef<{
+    districtId: string;
+    center: [number, number];
+    zoom: number;
+  } | null>(null);
 
   const hydroProfile = useMemo(() => getDistrictHydroProfile(district), [district]);
 
   const [renderMode, setRenderMode] = useState<MapRenderMode>('flood-risk');
   const [basemap, setBasemap] = useState<BasemapId>('esri');
   const [overlayOpacity, setOverlayOpacity] = useState<number>(0.54);
+  const [isMapFullscreen, setIsMapFullscreen] = useState<boolean>(false);
   const [showPolysOverlay, setShowPolysOverlay] = useState<boolean>(
     showHousingPolygons
   );
+
+  useEffect(() => {
+    const map = leafletMapRef.current;
+    const refreshSize = () => {
+      try {
+        const el = mapContainerRef.current;
+        if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
+        map?.invalidateSize({animate: false, pan: false});
+      } catch {
+        /* ignore detached map */
+      }
+    };
+    const rafId = window.requestAnimationFrame(refreshSize);
+    const timerId = window.setTimeout(refreshSize, 200);
+    if (!isMapFullscreen) {
+      return () => {
+        window.cancelAnimationFrame(rafId);
+        window.clearTimeout(timerId);
+      };
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setIsMapFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [isMapFullscreen]);
   const [highlightSafeZones, setHighlightSafeZones] = useState<boolean>(true);
   const [useConnectedBfs, setUseConnectedBfs] = useState<boolean>(true);
   const [useRiverSlope, setUseRiverSlope] = useState<boolean>(true);
@@ -1821,122 +1922,189 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     };
   }, [activeBbox, buffer5kmBbox, district.id, district.lat, district.lon, scheduleTerrariumTick]);
 
-  // Initialize Leaflet map once
+  // Recreate Leaflet map cleanly whenever tab becomes visible or layout mode toggles
   useEffect(() => {
-    if (!mapContainerRef.current || leafletMapRef.current) return;
+    if (!isVisible) {
+      setOpenMapMenu(null);
+      setIsMapFullscreen(false);
+      return;
+    }
+    const container = mapContainerRef.current;
+    if (!container) return;
 
-    const map = L.map(mapContainerRef.current, {
-      center: [mapCenterLat, mapCenterLon],
-      zoom: 12,
-      zoomControl: true,
-      attributionControl: true,
-    });
+    let cancelled = false;
+    let initRafId = 0;
+    let resizeRafId = 0;
+    let resizeObs: ResizeObserver | null = null;
+    let map: L.Map | null = null;
 
-    const baseCfg = BASEMAP_SOURCES[basemap];
-    const baseLayer = L.tileLayer(baseCfg.url, {
-      attribution: baseCfg.attribution,
-      maxZoom: baseCfg.maxZoom,
-    }).addTo(map);
-
-    const terrariumLayer = new TerrariumOverlayLayer(
-      {
-        renderMode,
-        riverBaselineM,
-        districtDatumM: district.riverBaselineM,
-        contourIntervalM,
-        showHillshade,
-        showContours,
-        highlightSafeZones,
-        useConnectedBfs,
-        showHandOverlay,
-        customDemKey: customDemMeta ? customDemMeta.fileName : '',
-        bfsResult: null,
-        minElevM: district.minElevM,
-        maxElevM: district.maxElevM,
-      },
-      {
-        opacity: overlayOpacity,
-        maxNativeZoom: 13,
-        maxZoom: 18,
-        minZoom: 5,
-        zIndex: 250,
-      },
-      () => scheduleTerrariumTick()
-    ).addTo(map);
-
-    const forecastLayer = new ForecastFloodOverlayLayer(
-      {
-        enabled: false,
-        baseBfsResult: null,
-        projectedBfsResult: null,
-      },
-      {
-        opacity: 0.85,
-        maxNativeZoom: 13,
-        maxZoom: 18,
-        minZoom: 5,
-        zIndex: 275,
+    const mountFreshMap = () => {
+      if (cancelled || map) return;
+      if (container.clientWidth === 0 || container.clientHeight === 0) {
+        initRafId = requestAnimationFrame(mountFreshMap);
+        return;
       }
-    ).addTo(map);
 
-    const sentinelWaterLayer = new SentinelWaterOverlayLayer(
-      {
-        enabled: showSatelliteWater,
-        viewMode: satWaterMode,
-        sensorMode: satSensorMode,
-        s2Index: activeS2Index,
-        s1Method: activeS1Method,
-        mndwiThreshold: activeMndwiThreshold,
-        sarDbThreshold: activeSarDbThreshold,
-        sdwiThreshold: activeSdwiThreshold,
-        otsuBiasDb: activeOtsuBiasDb,
-        novItems: s2Scenes?.baselineItems ?? s2Scenes?.novemberItems ?? [],
-        curItems: s2Scenes?.currentItems ?? [],
-        fallbackCurItems: s2Scenes?.fallbackClearCurItems ?? [],
-        s1BaseItems: s2Scenes?.s1BaselineItems ?? [],
-        s1CurItems: s2Scenes?.s1CurrentItems ?? [],
-        jrcItems: s2Scenes?.jrcItems ?? [],
-        spatialMask: sentinelSpatialMask,
-      },
-      {
-        opacity: 0.88,
-        zIndex: 310,
-        keepBuffer: 4,
-      },
-      (metrics) => setSatMetrics(metrics)
-    ).addTo(map);
+      const saved =
+        savedViewRef.current && savedViewRef.current.districtId === district.id
+          ? savedViewRef.current
+          : null;
 
-    const vectorGroup = L.layerGroup().addTo(map);
-    const buildingsRenderer = L.canvas({padding: 0.35});
-    const buildingsGroup = L.layerGroup().addTo(map);
-    const markerGroup = L.layerGroup().addTo(map);
-    const sheltersGroup = L.layerGroup().addTo(map);
-    const defensesGroup = L.layerGroup().addTo(map);
-    const fieldValGroup = L.layerGroup().addTo(map);
-    const selectionGroup = L.layerGroup().addTo(map);
+      map = L.map(container, {
+        center: saved ? saved.center : [mapCenterLat, mapCenterLon],
+        zoom: saved ? saved.zoom : 12,
+        zoomControl: true,
+        attributionControl: true,
+        fadeAnimation: false,
+      });
 
-    leafletMapRef.current = map;
-    basemapLayerRef.current = baseLayer;
-    terrariumLayerRef.current = terrariumLayer;
-    forecastLayerRef.current = forecastLayer;
-    sentinelWaterLayerRef.current = sentinelWaterLayer;
-    vectorGroupRef.current = vectorGroup;
-    buildingsRendererRef.current = buildingsRenderer;
-    buildingsGroupRef.current = buildingsGroup;
-    markerLayerRef.current = markerGroup;
-    sheltersLayerRef.current = sheltersGroup;
-    defensesLayerRef.current = defensesGroup;
-    fieldValLayerRef.current = fieldValGroup;
-    selectionLayerRef.current = selectionGroup;
+      const baseLayer: L.TileLayer | null = null;
 
-    const resizeObs = new ResizeObserver(() => {
-      map.invalidateSize({animate: false});
-    });
-    resizeObs.observe(mapContainerRef.current);
+      const terrariumLayer = new TerrariumOverlayLayer(
+        {
+          renderMode,
+          riverBaselineM,
+          districtDatumM: district.riverBaselineM,
+          contourIntervalM,
+          showHillshade,
+          showContours,
+          highlightSafeZones,
+          useConnectedBfs,
+          showHandOverlay,
+          customDemKey: customDemMeta ? customDemMeta.fileName : '',
+          bfsResult: bfsFloodResult,
+          minElevM: district.minElevM,
+          maxElevM: district.maxElevM,
+          baseOpacity: overlayOpacity,
+        },
+        {
+          opacity: 1,
+          maxNativeZoom: 13,
+          maxZoom: 18,
+          minZoom: 5,
+          zIndex: 250,
+        },
+        () => scheduleTerrariumTick()
+      ).addTo(map);
+
+      const forecastLayer = new ForecastFloodOverlayLayer(
+        {
+          enabled: isForecastLayerActive,
+          baseBfsResult: bfsFloodResult,
+          projectedBfsResult,
+        },
+        {
+          opacity: 0.85,
+          maxNativeZoom: 13,
+          maxZoom: 18,
+          minZoom: 5,
+          zIndex: 275,
+        }
+      ).addTo(map);
+
+      const sentinelWaterLayer = new SentinelWaterOverlayLayer(
+        {
+          enabled: showSatelliteWater,
+          viewMode: satWaterMode,
+          sensorMode: satSensorMode,
+          s2Index: activeS2Index,
+          s1Method: activeS1Method,
+          mndwiThreshold: activeMndwiThreshold,
+          sarDbThreshold: activeSarDbThreshold,
+          sdwiThreshold: activeSdwiThreshold,
+          otsuBiasDb: activeOtsuBiasDb,
+          novItems: s2Scenes?.baselineItems ?? s2Scenes?.novemberItems ?? [],
+          curItems: s2Scenes?.currentItems ?? [],
+          fallbackCurItems: s2Scenes?.fallbackClearCurItems ?? [],
+          s1BaseItems: s2Scenes?.s1BaselineItems ?? [],
+          s1CurItems: s2Scenes?.s1CurrentItems ?? [],
+          jrcItems: s2Scenes?.jrcItems ?? [],
+          spatialMask: sentinelSpatialMask,
+        },
+        {
+          opacity: 0.88,
+          zIndex: 310,
+          keepBuffer: 4,
+        },
+        (metrics) => setSatMetrics(metrics)
+      ).addTo(map);
+
+      const vectorGroup = L.layerGroup().addTo(map);
+      const buildingsRenderer = L.canvas({padding: 0.35});
+      const buildingsGroup = L.layerGroup().addTo(map);
+      const markerGroup = L.layerGroup().addTo(map);
+      const sheltersGroup = L.layerGroup().addTo(map);
+      const defensesGroup = L.layerGroup().addTo(map);
+      const fieldValGroup = L.layerGroup().addTo(map);
+      const selectionGroup = L.layerGroup().addTo(map);
+
+      leafletMapRef.current = map;
+      basemapLayerRef.current = baseLayer;
+      terrariumLayerRef.current = terrariumLayer;
+      forecastLayerRef.current = forecastLayer;
+      sentinelWaterLayerRef.current = sentinelWaterLayer;
+      vectorGroupRef.current = vectorGroup;
+      buildingsRendererRef.current = buildingsRenderer;
+      buildingsGroupRef.current = buildingsGroup;
+      markerLayerRef.current = markerGroup;
+      sheltersLayerRef.current = sheltersGroup;
+      defensesLayerRef.current = defensesGroup;
+      fieldValLayerRef.current = fieldValGroup;
+      selectionLayerRef.current = selectionGroup;
+
+      if (!saved || pendingFitRef.current) {
+        const [west, south, east, north] = activeBboxRef.current;
+        pendingFitRef.current = false;
+        map.fitBounds(
+          [
+            [south, west],
+            [north, east],
+          ],
+          {padding: [20, 20], maxZoom: 14, animate: false}
+        );
+      }
+
+      resizeObs = new ResizeObserver(() => {
+        if (resizeRafId) cancelAnimationFrame(resizeRafId);
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = 0;
+          const el = mapContainerRef.current;
+          if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
+          try {
+            map?.invalidateSize({animate: false, pan: false});
+          } catch {
+            /* ignore detached map */
+          }
+        });
+      });
+      resizeObs.observe(container);
+
+      setMapVersion((v) => v + 1);
+    };
+
+    mountFreshMap();
 
     return () => {
-      resizeObs.disconnect();
-      map.remove();
+      cancelled = true;
+      if (initRafId) cancelAnimationFrame(initRafId);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
+      resizeObs?.disconnect();
+      if (map) {
+        try {
+          const size = map.getSize();
+          if (size.x > 0 && size.y > 0) {
+            const c = map.getCenter();
+            savedViewRef.current = {
+              districtId: district.id,
+              center: [c.lat, c.lng],
+              zoom: map.getZoom(),
+            };
+          }
+        } catch {
+          /* ignore */
+        }
+        map.remove();
+      }
       leafletMapRef.current = null;
       basemapLayerRef.current = null;
       terrariumLayerRef.current = null;
@@ -1952,7 +2120,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       selectionLayerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isVisible, simplified]);
 
   // Switch basemap tiles cleanly
   useEffect(() => {
@@ -1965,11 +2133,12 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     const nextLayer = L.tileLayer(cfg.url, {
       attribution: cfg.attribution,
       maxZoom: cfg.maxZoom,
+      opacity: 1,
       zIndex: 100,
     }).addTo(map);
     nextLayer.bringToBack();
     basemapLayerRef.current = nextLayer;
-  }, [basemap]);
+  }, [basemap, mapVersion]);
 
   // Render imported shelters overlay on main map
   useEffect(() => {
@@ -1996,20 +2165,20 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       });
 
       marker.bindPopup(`
-        <div class="map-popup-root" style="min-width: 190px;">
+        <div class="map-popup-root" style="min-width: 196px;">
           <div class="map-popup-title">${s.name.replace(/</g, '&lt;')}</div>
-          <div style="display:inline-block; margin-top: 3px; padding: 1px 6px; border-radius: 4px; background: ${color}; color: #fff; font-size: 11px; font-weight: 600;">
+          <div class="map-popup-badge" style="background: ${color};">
             ${s.zoneLabel}
           </div>
-          <div class="map-popup-meta" style="margin-top: 4px;">
-            Cota: ${s.elevM !== null ? `${s.elevM.toFixed(1)} m` : 'S/D'} (${s.heightAboveRiverM !== null ? `${s.heightAboveRiverM >= 0 ? '+' : ''}${s.heightAboveRiverM.toFixed(1)} m s/río` : 'S/D'})
+          <div class="map-popup-meta">
+            <strong>Cota:</strong> ${s.elevM !== null ? `${s.elevM.toFixed(1)} m` : 'S/D'} (${s.heightAboveRiverM !== null ? `${s.heightAboveRiverM >= 0 ? '+' : ''}${s.heightAboveRiverM.toFixed(1)} m s/río` : 'S/D'})
           </div>
-          ${s.capacityPeople !== null ? `<div class="map-popup-meta">Capacidad: ${s.capacityPeople.toLocaleString('es-PY')} pers.</div>` : ''}
+          ${s.capacityPeople !== null ? `<div class="map-popup-meta"><strong>Capacidad:</strong> ${s.capacityPeople.toLocaleString('es-PY')} pers.</div>` : ''}
         </div>
       `);
       marker.addTo(group);
     }
-  }, [shelters, showSheltersOverlay]);
+  }, [shelters, showSheltersOverlay, mapVersion]);
 
   // Render approximate coastal defense reference axes (with explicit disclaimer)
   useEffect(() => {
@@ -2028,22 +2197,22 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
         dashArray: def.approximate ? '8 5' : undefined,
       });
       line.bindPopup(`
-        <div class="map-popup-root" style="min-width: 220px;">
+        <div class="map-popup-root" style="min-width: 224px;">
           <div class="map-popup-title">${def.name.replace(/</g, '&lt;')}</div>
-          <div style="display:inline-block; margin-top: 3px; padding: 1px 6px; border-radius: 4px; background: ${def.approximate ? '#d97706' : '#b45309'}; color: #fff; font-size: 11px; font-weight: 600;">
+          <div class="map-popup-badge" style="background: ${def.approximate ? '#d97706' : '#b45309'};">
             ${def.statusLabel}
           </div>
-          <div class="map-popup-meta" style="margin-top: 4px;">
-            Cresta aprox.: ${crestMsnm.toFixed(1)} m s.n.m. (+${def.approxCrestAboveDatumM.toFixed(1)} m s/cota base) · ${def.segments.length} tramo${def.segments.length === 1 ? '' : 's'}
+          <div class="map-popup-meta">
+            <strong>Cresta aprox.:</strong> ${crestMsnm.toFixed(1)} m s.n.m. (+${def.approxCrestAboveDatumM.toFixed(1)} m s/base) · ${def.segments.length} tramo${def.segments.length === 1 ? '' : 's'}
           </div>
-          <div class="map-popup-meta" style="margin-top: 3px; color:#b45309;">
+          <div class="map-popup-meta" style="margin-top: 4px; color:#b45309;">
             ${def.sourceNote.replace(/</g, '&lt;')}
           </div>
         </div>
       `);
       line.addTo(group);
     }
-  }, [showCoastalDefenses, activeDistrictDefenses, district.riverBaselineM]);
+  }, [showCoastalDefenses, activeDistrictDefenses, district.riverBaselineM, mapVersion]);
 
   // Render local field validation points
   useEffect(() => {
@@ -2060,25 +2229,25 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
         fillOpacity: 0.96,
       });
       marker.bindPopup(`
-        <div class="map-popup-root" style="min-width: 170px;">
+        <div class="map-popup-root" style="min-width: 176px;">
           <div class="map-popup-title">${pt.label.replace(/</g, '&lt;')}</div>
-          <div style="display:inline-block; margin-top: 3px; padding: 1px 6px; border-radius: 4px; background: ${isFlood ? '#2563eb' : '#475569'}; color: #fff; font-size: 11px; font-weight: 600;">
-            Campo: ${isFlood ? 'Inundado' : 'Seco'}
+          <div class="map-popup-badge" style="background: ${isFlood ? '#0071e3' : '#6e6e73'};">
+            Campo · ${isFlood ? 'Inundado' : 'Seco'}
           </div>
-          <div class="map-popup-meta" style="margin-top: 3px;">
+          <div class="map-popup-meta" style="font-family: var(--font-mono); font-size: 11px;">
             ${pt.lat.toFixed(4)}, ${pt.lon.toFixed(4)}
           </div>
         </div>
       `);
       marker.addTo(group);
     }
-  }, [fieldPoints]);
+  }, [fieldPoints, mapVersion]);
 
   // Update Terrarium SRTM / Flood-Risk raster overlay styling & opacity
   useEffect(() => {
     const layer = terrariumLayerRef.current;
     if (!layer) return;
-    layer.setOpacity(overlayOpacity);
+    layer.setOpacity(1);
     layer.updateConfig({
       renderMode,
       riverBaselineM,
@@ -2093,6 +2262,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       bfsResult: bfsFloodResult,
       minElevM: district.minElevM,
       maxElevM: district.maxElevM,
+      baseOpacity: overlayOpacity,
     });
   }, [
     overlayOpacity,
@@ -2109,6 +2279,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     bfsFloodResult,
     district.minElevM,
     district.maxElevM,
+    mapVersion,
   ]);
 
   // Update dedicated coral-orange 14-day projected flood expansion layer
@@ -2120,7 +2291,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       baseBfsResult: bfsFloodResult,
       projectedBfsResult,
     });
-  }, [isForecastLayerActive, bfsFloodResult, projectedBfsResult]);
+  }, [isForecastLayerActive, bfsFloodResult, projectedBfsResult, mapVersion]);
 
   // Fetch Copernicus Sentinel-2 L2A & Sentinel-1 RTC scenes for active district
   useEffect(() => {
@@ -2187,6 +2358,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     activeOtsuBiasDb,
     s2Scenes,
     sentinelSpatialMask,
+    mapVersion,
   ]);
 
   // Emit satellite telemetry snapshot up for header CSV export
@@ -2343,11 +2515,21 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
             }
             const nombre = props?.barrio?.trim();
             if (nombre) {
-              layer.bindTooltip(`${nombre}`, {
-                sticky: true,
-                direction: 'top',
-                className: 'text-xs font-medium',
-              });
+              const safeName = escapeTooltipHtml(formatBarrioLabel(nombre));
+              const distText = district.name ? escapeTooltipHtml(district.name) : '';
+              const distHtml = distText
+                ? `<span class="apple-barrio-tooltip-sub">· ${distText}</span>`
+                : '';
+              layer.bindTooltip(
+                `<span class="apple-barrio-tooltip-dot" aria-hidden="true"></span><span>${safeName}</span>${distHtml}`,
+                {
+                  sticky: true,
+                  direction: 'top',
+                  offset: [0, -10],
+                  opacity: 1,
+                  className: 'apple-barrio-tooltip',
+                }
+              );
             }
           },
         }
@@ -2383,6 +2565,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     selectedBarrio,
     activeBbox,
     profileLatOffsetKm,
+    mapVersion,
   ]);
 
   // Load HDX building footprints ONLY when a barrio is explicitly selected; pause when deselected
@@ -2475,7 +2658,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       if (debounceTimer) clearTimeout(debounceTimer);
       map.off('moveend', onMoveEnd);
     };
-  }, [scheduleTerrariumTick]);
+  }, [scheduleTerrariumTick, mapVersion]);
 
   const handleOpenBuildingsUpload = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -2740,13 +2923,26 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       cancelled = true;
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [showPolysOverlay, evaluatedBuildings]);
+  }, [showPolysOverlay, evaluatedBuildings, mapVersion]);
 
   // Fit map bounds when district / buffer / AOI changes
+  const activeBboxRef = useRef(activeBbox);
+  activeBboxRef.current = activeBbox;
+
   const fitMapToAoi = useCallback(() => {
     const map = leafletMapRef.current;
-    if (!map) return;
+    const el = mapContainerRef.current;
+    if (!map || !el || !isVisibleRef.current || el.clientWidth === 0 || el.clientHeight === 0) {
+      pendingFitRef.current = true;
+      return;
+    }
+    const size = map.getSize();
+    if (size.x === 0 || size.y === 0) {
+      pendingFitRef.current = true;
+      return;
+    }
     const [west, south, east, north] = activeBbox;
+    pendingFitRef.current = false;
     map.fitBounds(
       [
         [south, west],
@@ -2759,14 +2955,6 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
   useEffect(() => {
     fitMapToAoi();
   }, [fitMapToAoi]);
-
-  useEffect(() => {
-    if (!isVisible) return;
-    const timer = setTimeout(() => {
-      leafletMapRef.current?.invalidateSize();
-    }, 60);
-    return () => clearTimeout(timer);
-  }, [isVisible]);
 
   // Handle inspecting a specific coordinate with real Terrarium elevation
   const triggerPointInspection = useCallback(
@@ -2848,7 +3036,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       map.off('move', syncPopupPosition);
       map.off('zoom', syncPopupPosition);
     };
-  }, [triggerPointInspection, clickPopupOpen, selectedPoint.lat, selectedPoint.lon]);
+  }, [triggerPointInspection, clickPopupOpen, selectedPoint.lat, selectedPoint.lon, mapVersion]);
 
   // Render Asunción clickable landmark markers
   useEffect(() => {
@@ -2876,7 +3064,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       });
       marker.addTo(markerGroup);
     }
-  }, [district.id, triggerPointInspection]);
+  }, [district.id, triggerPointInspection, mapVersion]);
 
   // Render active selected crosshair ring on Leaflet
   useEffect(() => {
@@ -2902,7 +3090,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       fillOpacity: 1,
       interactive: false,
     }).addTo(selectionGroup);
-  }, [selectedPoint]);
+  }, [selectedPoint, mapVersion]);
 
   const inspectPoint = useCallback(
     (pt: InspectedPoint, allowOverride = true) => {
@@ -3347,30 +3535,39 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
         : 'OSM Vial';
 
   return (
-    <div className="border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-slate-900 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] dark:shadow-none overflow-hidden transition-colors">
-      {/* Unified Compact Map Toolbar (View mode + Dropdown Menus + Fit action) */}
+    <div className="apple-surface rounded-[22px] overflow-hidden transition-colors">
+      {/* Unified Apple-inspired Map Toolbar (Segmented switcher + glass menu triggers + Fit) */}
       <div
         ref={toolbarRef}
-        className="relative flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/90 dark:border-slate-800/90 bg-slate-50/80 dark:bg-slate-900/90 text-xs"
+        className="relative flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa]/90 dark:bg-[#171922]/85 text-xs"
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
           {/* Segmented Render Mode Switcher */}
-          <div className="flex items-center gap-0.5 p-0.5 bg-slate-200/80 dark:bg-slate-800 rounded-md shrink-0">
+          <div
+            className={`grid ${
+              simplified ? 'grid-cols-2' : 'grid-cols-3'
+            } sm:flex items-center gap-0.5 p-1 bg-black/[0.055] dark:bg-white/[0.08] rounded-xl w-full sm:w-auto shrink-0`}
+          >
             {(
-              [
-                {id: 'flood-risk', label: 'Riesgo IRI'},
-                {id: 'hypsometric', label: 'Elevación'},
-                {id: 'classes', label: '5 Pisos'},
-              ] as const
+              simplified
+                ? ([
+                    {id: 'flood-risk', label: 'Zonas de riesgo'},
+                    {id: 'hypsometric', label: 'Altura'},
+                  ] as const)
+                : ([
+                    {id: 'flood-risk', label: 'Riesgo IRI'},
+                    {id: 'hypsometric', label: 'Elevación'},
+                    {id: 'classes', label: '5 Pisos'},
+                  ] as const)
             ).map((mode) => (
               <button
                 key={mode.id}
                 type="button"
                 onClick={() => setRenderMode(mode.id)}
-                className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2 sm:px-3 py-1.5 sm:py-1 text-center text-[11.5px] sm:text-xs font-semibold rounded-[8px] transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   renderMode === mode.id
-                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.1)]'
+                    : 'text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white'
                 }`}
               >
                 {mode.label}
@@ -3378,7 +3575,17 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
             ))}
           </div>
 
-          <span className="hidden sm:inline-block h-5 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+          {!simplified && (
+            <>
+          <span className="hidden sm:inline-block h-5 w-px bg-black/[0.08] dark:bg-white/[0.1]" aria-hidden="true" />
+          {/* Mobile backdrop for map dropdown sheets */}
+          {openMapMenu && (
+            <div
+              className="sm:hidden fixed inset-0 z-[1210] bg-black/35 backdrop-blur-[2px]"
+              onClick={() => setOpenMapMenu(null)}
+              aria-hidden="true"
+            />
+          )}
           {/* Dropdown 1: Mapa Base & Opacidad SRTM */}
           <div className="relative">
             <button
@@ -3389,19 +3596,19 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                   prev === 'basemap' ? null : 'basemap'
                 )
               }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-medium transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap ${
                 openMapMenu === 'basemap'
-                  ? 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white'
-                  : 'bg-white dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  ? 'bg-[#1d1d1f] dark:bg-white text-white dark:text-[#1d1d1f] border-transparent shadow-sm'
+                  : 'bg-white dark:bg-white/[0.07] border-black/[0.09] dark:border-white/[0.11] text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.03] dark:hover:bg-white/[0.12]'
               }`}
             >
-              <Layers className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+              <Layers className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
               <span>Base: {basemapShortLabel}</span>
-              <span className="text-slate-400 dark:text-slate-500 font-mono tabular-nums">
-                · {Math.round(overlayOpacity * 100)}%
+              <span className="opacity-60 font-mono tabular-nums">
+                {Math.round(overlayOpacity * 100)}%
               </span>
               <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                className={`w-3.5 h-3.5 opacity-60 transition-transform duration-200 ${
                   openMapMenu === 'basemap' ? 'rotate-180' : ''
                 }`}
                 aria-hidden="true"
@@ -3409,12 +3616,22 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
             </button>
 
             {openMapMenu === 'basemap' && (
-              <div className="ui-popover-in origin-top-left absolute left-0 top-full mt-1.5 z-[1100] w-72 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-lg shadow-slate-950/10 dark:shadow-black/40 p-3 space-y-3">
+              <div className="ui-sheet-in sm:ui-popover-in fixed inset-x-3 bottom-[76px] sm:inset-auto sm:bottom-auto sm:absolute sm:left-0 sm:top-full sm:mt-2 z-[1220] sm:w-72 max-h-[70dvh] overflow-y-auto rounded-[20px] apple-popover p-3.5 space-y-3">
                 <div>
-                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
-                    Capa cartográfica base
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-[11px] font-semibold text-[#6e6e73] dark:text-[#a1a1aa]">
+                      Capa cartográfica base
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenMapMenu(null)}
+                      aria-label="Cerrar menú de base"
+                      className="sm:hidden inline-flex items-center justify-center w-6 h-6 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-[#515154] dark:text-[#d4d4d8]"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-0.5">
                     {(Object.keys(BASEMAP_SOURCES) as BasemapId[]).map((id) => {
                       const active = basemap === id;
                       return (
@@ -3422,10 +3639,10 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                           key={id}
                           type="button"
                           onClick={() => setBasemap(id)}
-                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                          className={`w-full flex items-center justify-between px-3 py-2 sm:py-1.5 rounded-xl text-[12.5px] sm:text-xs font-medium transition-colors cursor-pointer ${
                             active
-                              ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300'
-                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              ? 'bg-[#0071e3]/12 dark:bg-[#0a84ff]/20 text-[#0071e3] dark:text-[#409cff] font-semibold'
+                              : 'text-[#1d1d1f] dark:text-[#e5e5ea] hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
                           }`}
                         >
                           <span>{BASEMAP_SOURCES[id].label}</span>
@@ -3436,15 +3653,15 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                <div className="pt-2.5 border-t border-black/[0.06] dark:border-white/[0.08] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label
                       htmlFor="srtm-opacity-slider"
-                      className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                      className="text-xs font-medium text-[#1d1d1f] dark:text-[#e5e5ea]"
                     >
                       Opacidad capa SRTM
                     </label>
-                    <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                    <span className="font-mono tabular-nums font-semibold text-[#1d1d1f] dark:text-white">
                       {Math.round(overlayOpacity * 100)}%
                     </span>
                   </div>
@@ -3456,8 +3673,11 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                     step="0.05"
                     value={overlayOpacity}
                     onChange={(e) => setOverlayOpacity(parseFloat(e.target.value))}
-                    className="w-full accent-sky-600 cursor-pointer"
+                    className="w-full accent-[#0071e3] cursor-pointer"
                   />
+                  <p className="text-[10.5px] leading-snug text-[#6e6e73] dark:text-[#a1a1aa]">
+                    Solo ajusta el relieve SRTM; conectividad hidráulica, HAND y proyección mantienen su intensidad.
+                  </p>
                 </div>
               </div>
             )}
@@ -3471,16 +3691,16 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
               onClick={() =>
                 setOpenMapMenu((prev) => (prev === 'layers' ? null : 'layers'))
               }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-medium transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap ${
                 openMapMenu === 'layers'
-                  ? 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white'
-                  : 'bg-white dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  ? 'bg-[#1d1d1f] dark:bg-white text-white dark:text-[#1d1d1f] border-transparent shadow-sm'
+                  : 'bg-white dark:bg-white/[0.07] border-black/[0.09] dark:border-white/[0.11] text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.03] dark:hover:bg-white/[0.12]'
               }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#34c759] dark:text-[#30d158]" aria-hidden="true" />
               <span>Capas ({activeLayerCount})</span>
               <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                className={`w-3.5 h-3.5 opacity-60 transition-transform duration-200 ${
                   openMapMenu === 'layers' ? 'rotate-180' : ''
                 }`}
                 aria-hidden="true"
@@ -3488,9 +3708,19 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
             </button>
 
             {openMapMenu === 'layers' && (
-              <div className="ui-popover-in origin-top-left absolute left-0 top-full mt-1.5 z-[1100] w-76 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-lg shadow-slate-950/10 dark:shadow-black/40 p-3 space-y-1">
-                <div className="px-2 pb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  Capas visibles en el mapa
+              <div className="ui-sheet-in sm:ui-popover-in fixed inset-x-3 bottom-[76px] sm:inset-auto sm:bottom-auto sm:absolute sm:left-0 sm:top-full sm:mt-2 z-[1220] sm:w-80 max-h-[70dvh] overflow-y-auto rounded-[20px] apple-popover p-3.5 space-y-1">
+                <div className="flex items-center justify-between px-1.5 pb-1.5">
+                  <span className="text-[11px] font-semibold text-[#6e6e73] dark:text-[#a1a1aa]">
+                    Capas visibles en el mapa
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOpenMapMenu(null)}
+                    aria-label="Cerrar menú de capas"
+                    className="sm:hidden inline-flex items-center justify-center w-6 h-6 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-[#515154] dark:text-[#d4d4d8]"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </div>
 
                 <div
@@ -3736,10 +3966,10 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                     prev === 'satellite' ? null : 'satellite'
                   )
                 }
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-medium transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap ${
                   openMapMenu === 'satellite'
-                    ? 'bg-sky-700 text-white border-sky-700'
-                    : 'bg-sky-50 dark:bg-sky-950/60 border-sky-200 dark:border-sky-800 text-sky-900 dark:text-sky-200 hover:bg-sky-100 dark:hover:bg-sky-900/60'
+                    ? 'bg-[#0071e3] text-white border-[#0071e3] shadow-sm'
+                    : 'bg-[#0071e3]/10 dark:bg-[#0a84ff]/15 border-[#0071e3]/25 dark:border-[#0a84ff]/30 text-[#0071e3] dark:text-[#409cff] hover:bg-[#0071e3]/15 dark:hover:bg-[#0a84ff]/25'
                 }`}
               >
                 <Droplets className="w-3.5 h-3.5" aria-hidden="true" />
@@ -3751,7 +3981,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                   />
                 )}
                 <ChevronDown
-                  className={`w-3.5 h-3.5 opacity-75 transition-transform ${
+                  className={`w-3.5 h-3.5 opacity-75 transition-transform duration-200 ${
                     openMapMenu === 'satellite' ? 'rotate-180' : ''
                   }`}
                   aria-hidden="true"
@@ -3759,21 +3989,31 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
               </button>
 
               {openMapMenu === 'satellite' && (
-                <div className="ui-popover-in origin-top-left absolute left-0 sm:left-auto sm:right-0 lg:left-0 lg:right-auto top-full mt-1.5 z-[1100] w-[320px] sm:w-[360px] rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-lg shadow-slate-950/10 dark:shadow-black/40 p-3.5 space-y-3 text-xs">
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">
-                      Calibración Satelital (Copernicus)
+                <div className="ui-sheet-in sm:ui-popover-in fixed inset-x-3 bottom-[76px] sm:inset-auto sm:bottom-auto sm:absolute sm:right-0 lg:left-0 lg:right-auto sm:top-full sm:mt-2 z-[1220] sm:w-[360px] max-h-[72dvh] overflow-y-auto rounded-[20px] apple-popover p-4 space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-black/[0.06] dark:border-white/[0.08]">
+                    <span className="font-semibold text-[13px] tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7]">
+                      Calibración satelital
                     </span>
-                    {onExportSatelliteCsv && (
+                    <div className="flex items-center gap-1.5">
+                      {onExportSatelliteCsv && (
+                        <button
+                          type="button"
+                          onClick={onExportSatelliteCsv}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-black/[0.05] dark:bg-white/[0.1] hover:bg-black/[0.09] dark:hover:bg-white/[0.15] text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" aria-hidden="true" />
+                          CSV
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={onExportSatelliteCsv}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 cursor-pointer"
+                        onClick={() => setOpenMapMenu(null)}
+                        aria-label="Cerrar calibración satelital"
+                        className="sm:hidden inline-flex items-center justify-center w-6 h-6 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-[#515154] dark:text-[#d4d4d8]"
                       >
-                        <Download className="w-3 h-3" aria-hidden="true" />
-                        CSV
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
-                    )}
+                    </div>
                   </div>
 
                   {/* Sensor selector */}
@@ -4224,21 +4464,33 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
             onChange={handleCustomDemUpload}
             className="hidden"
           />
+            </>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-end gap-1.5 sm:gap-2 w-full sm:w-auto shrink-0">
           {importedFileLabel && (
-            <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+            <span className="hidden sm:inline text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
               {importedBuildings.length.toLocaleString('es-PY')} edificios cargados
             </span>
           )}
           <button
             type="button"
             onClick={fitMapToAoi}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-md border border-slate-200 dark:border-slate-700 cursor-pointer whitespace-nowrap"
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium bg-white dark:bg-white/[0.07] hover:bg-black/[0.04] dark:hover:bg-white/[0.12] text-[#1d1d1f] dark:text-[#f5f5f7] rounded-full border border-black/[0.09] dark:border-white/[0.11] active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap"
           >
-            <LocateFixed className="w-3.5 h-3.5" aria-hidden="true" />
-            Encuadrar
+            <LocateFixed className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+            <span>Encuadrar</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsMapFullscreen((v) => !v)}
+            aria-label={isMapFullscreen ? 'Salir de pantalla completa' : 'Ver mapa en pantalla completa'}
+            title={isMapFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium bg-white dark:bg-white/[0.07] hover:bg-black/[0.04] dark:hover:bg-white/[0.12] text-[#1d1d1f] dark:text-[#f5f5f7] rounded-full border border-black/[0.09] dark:border-white/[0.11] active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap"
+          >
+            <Maximize2 className="w-3.5 h-3.5 text-[#515154] dark:text-[#d4d4d8]" aria-hidden="true" />
+            <span>{isMapFullscreen ? 'Salir' : 'Expandir'}</span>
           </button>
         </div>
       </div>
@@ -4314,11 +4566,42 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
           areaTotKm2 > 0 ? (mainTotalKm2 / areaTotKm2) * 100 : 0;
         const srtmReady = useBfsMetrics || floodSurfaceStats.realDemReady;
 
+        if (simplified) {
+          return (
+            <div className="grid grid-cols-2 border-b border-black/[0.06] dark:border-white/[0.08] bg-white/80 dark:bg-[#101218]/60">
+              <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-r border-black/[0.06] dark:border-white/[0.08]">
+                <div className="text-[11px] font-medium text-[#6e6e73] dark:text-[#a1a1aa]">
+                  Agua en {district.name}
+                </div>
+                <div className="text-lg sm:text-xl font-bold tracking-tight tabular-nums text-[#0071e3] dark:text-[#2997ff] mt-0.5">
+                  {mainDistrictKm2.toFixed(1)} km²
+                </div>
+                <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1aa] truncate">
+                  {mainDistrictPct.toFixed(1)}% del territorio
+                </div>
+              </div>
+              <div className="px-3.5 sm:px-5 py-2.5 sm:py-3">
+                <div className="text-[11px] font-medium text-[#6e6e73] dark:text-[#a1a1aa]">
+                  Personas en zona baja
+                </div>
+                <div className="text-lg sm:text-xl font-bold tracking-tight tabular-nums text-[#1d1d1f] dark:text-[#f5f5f7] mt-0.5">
+                  {combinedExposure.estimatedPopAtRisk > 0
+                    ? `~${combinedExposure.estimatedPopAtRisk.toLocaleString('es-PY')}`
+                    : '0'}
+                </div>
+                <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1aa] truncate">
+                  Tocá el mapa para ver un barrio
+                </div>
+              </div>
+            </div>
+          );
+        }
+
         return (
-          <div className="px-4 py-3 border-b border-slate-200/90 dark:border-slate-800/90 bg-slate-50/60 dark:bg-slate-900/50">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="text-xs font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <div className="px-3 sm:px-4 pt-2.5 sm:pt-3 pb-0 border-b border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa]/70 dark:bg-[#171922]/55">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 mb-2 sm:mb-2.5">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+                <div className="text-[11.5px] sm:text-xs font-semibold tracking-tight text-slate-900 dark:text-slate-100 leading-snug">
                   Superficie inundable{' '}
                   {hasCombinedUnion ? 'combinada' : ''} · {district.name} + 5 km
                 </div>
@@ -4388,31 +4671,31 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/90 dark:divide-slate-800/90 border-t border-slate-200/90 dark:border-slate-800/90 -mx-4 -mb-3 bg-white dark:bg-slate-950/35">
-              <div className="px-4 py-3">
-                <div className="text-[11px] font-medium text-cyan-800 dark:text-cyan-300">
+            <div className="grid grid-cols-2 sm:grid-cols-3 border-t border-black/[0.06] dark:border-white/[0.08] -mx-3 sm:-mx-4 bg-white dark:bg-[#101218]/60">
+              <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-r border-black/[0.06] dark:border-white/[0.08] min-w-0">
+                <div className="text-[10.5px] sm:text-[11px] font-medium text-cyan-800 dark:text-cyan-300 truncate">
                   Dentro de {district.name}
                 </div>
                 {!hasSatNewFlood && !srtmReady ? (
                   <div className="mt-1.5 space-y-1.5">
-                    <span className="ui-skeleton h-6 w-28" />
-                    <span className="ui-skeleton h-3 w-20 block" />
+                    <span className="ui-skeleton h-5 sm:h-6 w-24 sm:w-28" />
+                    <span className="ui-skeleton h-3 w-16 sm:w-20 block" />
                   </div>
                 ) : (
                   <>
-                    <div className="flex items-baseline flex-wrap gap-x-2 mt-0.5">
-                      <span className="text-2xl font-mono tabular-nums font-bold tracking-tight text-cyan-800 dark:text-cyan-300">
+                    <div className="flex items-baseline flex-wrap gap-x-1.5 sm:gap-x-2 mt-0.5">
+                      <span className="text-[19px] sm:text-2xl font-mono tabular-nums font-bold tracking-tight text-cyan-800 dark:text-cyan-300 whitespace-nowrap">
                         {mainDistrictKm2.toFixed(2)}
-                        <span className="text-xs font-medium text-cyan-700/80 dark:text-cyan-400/80 ml-1">
+                        <span className="text-[11px] sm:text-xs font-medium text-cyan-700/80 dark:text-cyan-400/80 ml-0.5 sm:ml-1">
                           km²
                         </span>
                       </span>
-                      <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      <span className="text-[10.5px] sm:text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         {mainDistrictPct.toFixed(1)}% · {Math.round(mainDistrictKm2 * 100).toLocaleString('es-PY')} ha
                       </span>
                     </div>
                     {isForecastLayerActive && (
-                      <div className="text-[11px] font-mono tabular-nums font-semibold text-orange-700 dark:text-orange-400 mt-1">
+                      <div className="text-[10.5px] sm:text-[11px] font-mono tabular-nums font-semibold text-orange-700 dark:text-orange-400 mt-0.5 sm:mt-1">
                         +{projectedDeltaStats.deltaDistrictKm2.toFixed(2)} km² proy. 14d
                       </div>
                     )}
@@ -4425,30 +4708,30 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                 )}
               </div>
 
-              <div className="px-4 py-3">
-                <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+              <div className="px-3 sm:px-4 py-2.5 sm:py-3 sm:border-r border-black/[0.06] dark:border-white/[0.08] min-w-0">
+                <div className="text-[10.5px] sm:text-[11px] font-medium text-slate-600 dark:text-slate-400 truncate">
                   Buffer externo (5 km)
                 </div>
                 {!hasSatNewFlood && !srtmReady ? (
                   <div className="mt-1.5 space-y-1.5">
-                    <span className="ui-skeleton h-6 w-28" />
-                    <span className="ui-skeleton h-3 w-20 block" />
+                    <span className="ui-skeleton h-5 sm:h-6 w-24 sm:w-28" />
+                    <span className="ui-skeleton h-3 w-16 sm:w-20 block" />
                   </div>
                 ) : (
                   <>
-                    <div className="flex items-baseline flex-wrap gap-x-2 mt-0.5">
-                      <span className="text-2xl font-mono tabular-nums font-bold tracking-tight text-amber-700 dark:text-amber-400">
+                    <div className="flex items-baseline flex-wrap gap-x-1.5 sm:gap-x-2 mt-0.5">
+                      <span className="text-[19px] sm:text-2xl font-mono tabular-nums font-bold tracking-tight text-amber-700 dark:text-amber-400 whitespace-nowrap">
                         {mainBuffer5kmKm2.toFixed(2)}
-                        <span className="text-xs font-medium text-amber-700/80 dark:text-amber-400/80 ml-1">
+                        <span className="text-[11px] sm:text-xs font-medium text-amber-700/80 dark:text-amber-400/80 ml-0.5 sm:ml-1">
                           km²
                         </span>
                       </span>
-                      <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      <span className="text-[10.5px] sm:text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         {mainBufferPct.toFixed(1)}% · {Math.round(mainBuffer5kmKm2 * 100).toLocaleString('es-PY')} ha
                       </span>
                     </div>
                     {isForecastLayerActive && (
-                      <div className="text-[11px] font-mono tabular-nums font-semibold text-orange-700 dark:text-orange-400 mt-1">
+                      <div className="text-[10.5px] sm:text-[11px] font-mono tabular-nums font-semibold text-orange-700 dark:text-orange-400 mt-0.5 sm:mt-1">
                         +{projectedDeltaStats.deltaBuffer5kmKm2.toFixed(2)} km² proy. 14d
                       </div>
                     )}
@@ -4461,39 +4744,39 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                 )}
               </div>
 
-              <div className="px-4 py-3">
-                <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+              <div className="col-span-2 sm:col-span-1 border-t sm:border-t-0 border-black/[0.06] dark:border-white/[0.08] px-3 sm:px-4 py-2 sm:py-3 flex sm:block items-baseline justify-between gap-2 min-w-0">
+                <div className="text-[10.5px] sm:text-[11px] font-medium text-slate-600 dark:text-slate-400 shrink-0">
                   Total área analizada
                 </div>
                 {!hasSatNewFlood && !srtmReady ? (
-                  <div className="mt-1.5 space-y-1.5">
-                    <span className="ui-skeleton h-6 w-28" />
-                    <span className="ui-skeleton h-3 w-20 block" />
+                  <div className="mt-1 sm:mt-1.5 space-y-1.5">
+                    <span className="ui-skeleton h-5 sm:h-6 w-24 sm:w-28" />
+                    <span className="ui-skeleton h-3 w-16 sm:w-20 block" />
                   </div>
                 ) : (
-                  <>
-                    <div className="flex items-baseline flex-wrap gap-x-2 mt-0.5">
-                      <span className="text-2xl font-mono tabular-nums font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                  <div className="sm:mt-0.5">
+                    <div className="flex items-baseline justify-end sm:justify-start flex-wrap gap-x-1.5 sm:gap-x-2">
+                      <span className="text-[19px] sm:text-2xl font-mono tabular-nums font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         {mainTotalKm2.toFixed(2)}
-                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400 ml-1">
+                        <span className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 ml-0.5 sm:ml-1">
                           km²
                         </span>
                       </span>
-                      <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      <span className="text-[10.5px] sm:text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         {mainTotalPct.toFixed(1)}% · {Math.round(mainTotalKm2 * 100).toLocaleString('es-PY')} ha
                       </span>
                     </div>
                     {isForecastLayerActive && (
-                      <div className="text-[11px] font-mono tabular-nums font-semibold text-orange-700 dark:text-orange-400 mt-1">
+                      <div className="text-[10.5px] sm:text-[11px] font-mono tabular-nums font-semibold text-orange-700 dark:text-orange-400 mt-0.5 sm:mt-1 text-right sm:text-left">
                         +{projectedDeltaStats.deltaTotalKm2.toFixed(2)} km² proy. 14d · +{forecastProjection.deltaM.toFixed(2)} m
                       </div>
                     )}
                     {showStripTechDetails && hasCombinedUnion && (
-                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 text-right sm:text-left">
                         Sat.: {satTotKm2.toFixed(2)} · BFS: {topoTotalKm2.toFixed(2)} km²
                       </div>
                     )}
-                  </>
+                  </div>
                 )}
               </div>
             </div>
@@ -4503,15 +4786,79 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
 
       <div className="grid grid-cols-1 xl:grid-cols-12">
         {/* Real Interactive Satellite + SRTM Map Column */}
-        <div className="xl:col-span-7 p-4 border-b xl:border-b-0 xl:border-r border-slate-200 dark:border-slate-800 flex flex-col">
+        <div
+          className={`${
+            simplified
+              ? 'xl:col-span-12'
+              : 'xl:col-span-7 border-b xl:border-b-0 xl:border-r border-black/[0.06] dark:border-white/[0.08]'
+          } p-3 sm:p-4 flex flex-col`}
+        >
           <div
             ref={mapWrapperRef}
-            className="relative w-full h-[440px] sm:h-[520px] xl:h-[600px] border border-slate-300 dark:border-slate-700 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-950"
+            className={
+              isMapFullscreen
+                ? 'apple-map-fullscreen bg-[#e8ecf2] dark:bg-[#181c26] overflow-hidden'
+                : `relative isolate z-0 w-full ${
+                    simplified
+                      ? 'h-[400px] sm:h-[520px] xl:h-[560px]'
+                      : 'h-[380px] sm:h-[520px] xl:h-[600px]'
+                  } border border-black/[0.08] dark:border-white/[0.1] rounded-2xl overflow-hidden bg-[#e8ecf2] dark:bg-[#181c26]`
+            }
           >
             <div
               ref={mapContainerRef}
               className="w-full h-full cursor-crosshair"
             />
+
+            {/* Floating Fullscreen Controls (Apple Maps style) */}
+            {isMapFullscreen ? (
+              <div
+                style={{top: 'max(env(safe-area-inset-top, 0px), 12px)'}}
+                className="absolute inset-x-3 z-[980] flex items-center justify-between gap-2 pointer-events-none"
+              >
+                <div className="apple-map-control pointer-events-auto rounded-full px-3.5 h-10 inline-flex items-center gap-2 text-xs font-semibold min-w-0 max-w-[58vw]">
+                  <span className="truncate">{district.name}</span>
+                  <span className="hidden sm:inline font-normal opacity-50" aria-hidden="true">·</span>
+                  <span className="hidden sm:inline font-mono font-medium text-[11px] opacity-75">
+                    {renderMode === 'flood-risk'
+                      ? 'Riesgo IRI'
+                      : renderMode === 'hypsometric'
+                        ? 'Elevación'
+                        : '5 Pisos'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 pointer-events-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={fitMapToAoi}
+                    aria-label="Encuadrar área de estudio"
+                    className="apple-map-control h-10 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold active:scale-95 cursor-pointer"
+                  >
+                    <LocateFixed className="w-4 h-4 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+                    <span className="hidden sm:inline">Encuadrar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsMapFullscreen(false)}
+                    aria-label="Salir de pantalla completa"
+                    className="apple-map-control h-10 px-3.5 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold active:scale-95 cursor-pointer"
+                  >
+                    <Minimize2 className="w-4 h-4" aria-hidden="true" />
+                    <span>Salir</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsMapFullscreen(true)}
+                aria-label="Expandir mapa a pantalla completa"
+                title="Pantalla completa"
+                className="apple-map-control absolute top-3 right-3 z-[900] w-9 h-9 rounded-full inline-flex items-center justify-center active:scale-95 cursor-pointer"
+              >
+                <Maximize2 className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
 
             {/* Compact Click Popover strictly clamped inside map container */}
             {clickPopupOpen &&
@@ -4581,32 +4928,42 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                   };
                 })();
 
+                const isNarrowMap = wrapW < 520;
                 return (
                   <div
                     role="dialog"
                     aria-label="Detalle del punto seleccionado y barrio INE"
-                    style={{
-                      left: `${clampedLeft}px`,
-                      top: `${clampedTop}px`,
-                      width: `${popW}px`,
-                      maxHeight: `${maxPopH}px`,
-                    }}
-                    className="absolute z-[1000] overflow-y-auto bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/90 shadow-2xl shadow-slate-950/15 rounded-xl text-xs"
+                    style={
+                      isNarrowMap
+                        ? {
+                            left: '10px',
+                            right: '10px',
+                            bottom: '10px',
+                            maxHeight: `${Math.min(280, Math.round(wrapH * 0.62))}px`,
+                          }
+                        : {
+                            left: `${clampedLeft}px`,
+                            top: `${clampedTop}px`,
+                            width: `${popW}px`,
+                            maxHeight: `${maxPopH}px`,
+                          }
+                    }
+                    className="ui-sheet-in sm:ui-popover-in absolute z-[1000] overflow-y-auto apple-popover rounded-[20px] text-xs"
                   >
-                    <div className="sticky top-0 z-10 flex items-start justify-between gap-2 px-3 py-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+                    <div className="sticky top-0 z-10 flex items-start justify-between gap-2 px-3.5 py-2.5 bg-white/85 dark:bg-[#161820]/85 backdrop-blur-xl border-b border-black/[0.06] dark:border-white/[0.08]">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                            {barrioStats ? barrioStats.name : selectedPoint.label}
+                          <span className="font-semibold text-[13px] tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                            {barrioStats ? formatBarrioLabel(barrioStats.name) : selectedPoint.label}
                           </span>
                           <span
-                            className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold text-white shrink-0"
+                            className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold text-white shrink-0"
                             style={{backgroundColor: clickedInspection.risk.color}}
                           >
                             IRI {clickedInspection.risk.iriScore} · {clickedInspection.risk.level}
                           </span>
                         </div>
-                        <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                        <div className="text-[10.5px] font-mono text-[#6e6e73] dark:text-[#a1a1aa] mt-0.5 truncate">
                           {selectedPoint.lat.toFixed(5)}, {selectedPoint.lon.toFixed(5)} ·{' '}
                           {isGaul
                             ? clickedInspection.inDistrict
@@ -4622,7 +4979,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                           setBarrioSelectionActive(false);
                         }}
                         aria-label="Cerrar ventana emergente y deseleccionar barrio"
-                        className="p-1 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white rounded-md bg-slate-100/80 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 cursor-pointer shrink-0 transition-colors"
+                        className="inline-flex items-center justify-center w-7 h-7 text-[#515154] hover:text-[#1d1d1f] dark:text-[#d4d4d8] dark:hover:text-white rounded-full bg-black/[0.06] hover:bg-black/[0.11] dark:bg-white/[0.1] dark:hover:bg-white/[0.18] active:scale-95 cursor-pointer shrink-0 transition-all"
                       >
                         <X className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
@@ -4633,7 +4990,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                         <div className="rounded-lg border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 px-2.5 py-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-semibold text-amber-900 dark:text-amber-200 truncate">
-                              Barrio INE 2024: {barrioStats.name}
+                              Barrio INE 2024: {formatBarrioLabel(barrioStats.name)}
                             </span>
                             {barrioStats.claveBar && (
                               <span className="text-[10px] font-mono text-amber-700 dark:text-amber-300 shrink-0">
@@ -4653,43 +5010,43 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                       )}
 
                       <div className="grid grid-cols-2 gap-1.5">
-                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 px-2.5 py-1.5">
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        <div className="rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-black/[0.025] dark:bg-white/[0.045] px-2.5 py-2">
+                          <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1aa]">
                             Altitud / Pendiente
                           </div>
-                          <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
+                          <div className="font-mono font-semibold tabular-nums text-[#1d1d1f] dark:text-white mt-0.5">
                             {clickedInspection.elev.toFixed(1)} m · {clickedInspection.slope.toFixed(1)}°
                           </div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1aa] truncate">
                             {clickedInspection.zone.label}
                           </div>
                         </div>
 
-                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 px-2.5 py-1.5">
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        <div className="rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-black/[0.025] dark:bg-white/[0.045] px-2.5 py-2">
+                          <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1aa]">
                             Sobre cota río
                           </div>
-                          <div className="font-mono font-semibold text-sky-700 dark:text-sky-400 mt-0.5">
+                          <div className="font-mono font-semibold tabular-nums text-[#0071e3] dark:text-[#2997ff] mt-0.5">
                             {clickedInspection.risk.heightAboveRiverM >= 0 ? '+' : ''}
                             {clickedInspection.risk.heightAboveRiverM.toFixed(1)} m
                           </div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1aa] truncate">
                             {liveHydro?.dmhLevelM != null
                               ? `${liveHydro.dmhStation}: ${liveHydro.dmhLevelM.toFixed(2)} m`
                               : `Base ${riverBaselineM.toFixed(1)} m`}
                           </div>
                         </div>
 
-                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 px-2.5 py-1.5">
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        <div className="rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-black/[0.025] dark:bg-white/[0.045] px-2.5 py-2">
+                          <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1aa]">
                             Caudal GloFAS
                           </div>
-                          <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
+                          <div className="font-mono font-semibold tabular-nums text-[#1d1d1f] dark:text-white mt-0.5">
                             {liveHydro?.glofasDischargeM3s != null
                               ? `${Math.round(liveHydro.glofasDischargeM3s).toLocaleString('es-PY')} m³/s`
                               : 'Sincronizando...'}
                           </div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1aa] truncate">
                             {liveHydro?.glofasForecastPeakM3s != null
                               ? `Pico 14d: ${Math.round(liveHydro.glofasForecastPeakM3s).toLocaleString('es-PY')} m³/s`
                               : liveHydro?.geoglowsRiverId != null
@@ -4698,16 +5055,16 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                           </div>
                         </div>
 
-                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 px-2.5 py-1.5">
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        <div className="rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-black/[0.025] dark:bg-white/[0.045] px-2.5 py-2">
+                          <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1aa]">
                             Riesgo local (450 m)
                           </div>
-                          <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
+                          <div className="font-mono font-semibold tabular-nums text-[#1d1d1f] dark:text-white mt-0.5">
                             {clickedInspection.nearbyAtRiskUnits > 0
                               ? `~${clickedInspection.estimatedPopAtRisk.toLocaleString('es-PY')} hab.`
                               : '0 hab. en riesgo'}
                           </div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1aa] truncate">
                             {clickedInspection.nearbyAtRiskUnits > 0
                               ? `${clickedInspection.nearbyAtRiskUnits} viv. · ${combinedExposure.calibratedFactor.toFixed(2)} h/v`
                               : `Factor ${combinedExposure.calibratedFactor.toFixed(2)} h/v`}
@@ -4719,7 +5076,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                       (isForecastLayerActive &&
                         clickedInspection.inProjectedExpansion &&
                         clickedInspection.projBfsCell) ? (
-                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 px-2.5 py-1.5 text-[10px] font-mono space-y-0.5">
+                        <div className="rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.035] px-2.5 py-1.5 text-[10px] font-mono space-y-0.5">
                           {useConnectedBfs && clickedInspection.bfsCell && (
                             <div className="text-sky-700 dark:text-sky-400">
                               {clickedInspection.bfsCell.isIsolatedDepression
@@ -4747,6 +5104,116 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
           </div>
 
           {/* Dynamic Color Legend */}
+          {simplified ? (
+            <div className="w-full mt-3.5 space-y-2.5 rounded-2xl bg-black/[0.025] dark:bg-white/[0.04] px-3.5 py-3">
+              {renderMode === 'flood-risk' ? (
+                <>
+                  <div
+                    className="h-2.5 w-full rounded-full"
+                    style={{
+                      background:
+                        'linear-gradient(90deg, #00b87c 0%, #10b981 28%, #eab308 50%, #ea580c 72%, #dc2626 100%)',
+                    }}
+                  />
+                  <div className="flex justify-between gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
+                    <span className="text-emerald-700 dark:text-emerald-400">Segura</span>
+                    <span className="text-amber-700 dark:text-amber-400">Media</span>
+                    <span className="text-orange-700 dark:text-orange-400">Alta</span>
+                    <span className="text-red-700 dark:text-red-400">Peligro</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div
+                    className="h-2.5 w-full rounded-full"
+                    style={{
+                      background:
+                        'linear-gradient(90deg, #1d4ed8 0%, #0ea5e9 20%, #10b981 42%, #eab308 65%, #f97316 84%, #991b1b 100%)',
+                    }}
+                  />
+                  <div className="flex justify-between gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
+                    <span>Zona baja ({district.minElevM} m)</span>
+                    <span>Media</span>
+                    <span>Zona alta ({district.maxElevM} m)</span>
+                  </div>
+                </>
+              )}
+
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-700 dark:text-slate-200 pt-1">
+                {isGaul && (
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <span className="w-3.5 h-1 rounded-full inline-block bg-sky-500 shrink-0" />
+                    Límite de ciudad
+                  </span>
+                )}
+                {(renderMode === 'flood-risk' ||
+                  highlightSafeZones ||
+                  showPolysOverlay) && (
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <span className="w-3 h-3 inline-block bg-[#00c896] rounded-sm shrink-0" />
+                    Zona segura
+                  </span>
+                )}
+                {useConnectedBfs && bfsFloodResult.realDemReady && (
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <span className="w-3 h-3 inline-block bg-[#0ea5e9] rounded-sm shrink-0" />
+                    Agua actual
+                  </span>
+                )}
+                {isForecastLayerActive && (
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <span className="w-3 h-3 inline-block bg-[#f97316] rounded-sm shrink-0" />
+                    Posible crecida
+                  </span>
+                )}
+                {showCoastalDefenses && activeDistrictDefenses.length > 0 && (
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <span className="w-3.5 h-1 rounded-full inline-block bg-amber-500 shrink-0" />
+                    Defensas
+                  </span>
+                )}
+                {showHandOverlay && bfsFloodResult.handArr && (
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <span className="w-3 h-3 inline-block bg-[#c026d3] rounded-sm shrink-0" />
+                    Zonas bajas de lluvia
+                  </span>
+                )}
+                {showSatelliteWater && (
+                  <>
+                    {(satWaterMode === 'both' ||
+                      satWaterMode === 'new-only' ||
+                      satWaterMode === 'current' ||
+                      satWaterMode === 'raw-direct') && (
+                      <span className="inline-flex items-center gap-2 font-medium">
+                        <span className="w-3 h-3 inline-block bg-[#00e5ff] rounded-sm shrink-0" />
+                        Crecida nueva
+                      </span>
+                    )}
+                    {(satWaterMode === 'both' ||
+                      satWaterMode === 'november' ||
+                      satWaterMode === 'current') && (
+                      <span className="inline-flex items-center gap-2 font-medium">
+                        <span className="w-3 h-3 inline-block bg-[#1764AD] rounded-sm shrink-0" />
+                        Agua del río
+                      </span>
+                    )}
+                  </>
+                )}
+                {showPolysOverlay && (
+                  <>
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <span className="w-3 h-3 inline-block bg-red-600 rounded-sm shrink-0" />
+                      Vivienda en peligro
+                    </span>
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <span className="w-3 h-3 inline-block bg-orange-600 rounded-sm shrink-0" />
+                      Riesgo alto
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : (
           <div className="w-full mt-3 space-y-2">
             {renderMode === 'flood-risk' ? (
               <>
@@ -4757,11 +5224,11 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                       'linear-gradient(90deg, #00b87c 0%, #10b981 28%, #eab308 50%, #ea580c 72%, #dc2626 100%)',
                   }}
                 />
-                <div className="flex justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <div className="flex justify-between gap-2 text-[10px] sm:text-[11px] font-mono text-slate-500 dark:text-slate-400">
                   <span>IRI 0 · Segura</span>
-                  <span>Moderado</span>
+                  <span className="hidden sm:inline">Moderado</span>
                   <span>Alto</span>
-                  <span>Crítico (&lt; +6 m s/río)</span>
+                  <span>Crítico (&lt;+6 m)</span>
                 </div>
               </>
             ) : (
@@ -4773,7 +5240,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                       'linear-gradient(90deg, #1d4ed8 0%, #0ea5e9 20%, #10b981 42%, #eab308 65%, #f97316 84%, #991b1b 100%)',
                   }}
                 />
-                <div className="flex justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <div className="flex justify-between text-[10.5px] sm:text-[11px] font-mono text-slate-500 dark:text-slate-400">
                   <span>{district.minElevM} m</span>
                   <span>
                     {Math.round(
@@ -4794,7 +5261,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
               </>
             )}
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-400 pt-0.5">
+            <div className="flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1 text-[10.5px] sm:text-[11px] text-slate-600 dark:text-slate-400 pt-0.5">
               {isGaul && (
                 <span className="inline-flex items-center gap-1.5 font-medium text-sky-700 dark:text-sky-400">
                   <span className="w-3 h-0.5 inline-block bg-sky-500" />
@@ -4915,10 +5382,17 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
               )}
             </div>
           </div>
+          )}
         </div>
 
         {/* Right: Tabbed Inspector + SRTM Profile + Field Validation */}
-        <div className="xl:col-span-5 flex flex-col bg-slate-50/40 dark:bg-slate-900/30">
+        <div
+          className={
+            simplified
+              ? 'hidden'
+              : 'xl:col-span-5 flex flex-col bg-slate-50/40 dark:bg-slate-900/30'
+          }
+        >
           {/* Clean Segmented Tabs */}
           <div className="px-4 pt-3 pb-2.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/70 dark:bg-slate-900/60">
             <div
@@ -5321,14 +5795,14 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                           left: `${Math.max(16, Math.min(84, profilePopupAnchor.leftPct))}%`,
                           top: `${Math.max(8, Math.min(92, profilePopupAnchor.topPct))}%`,
                         }}
-                        className="ui-popover-in absolute z-30 w-64 bg-white/98 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-200 dark:border-slate-700 shadow-xl rounded-xl p-3 text-[11px] -translate-x-1/2 -translate-y-[calc(100%+10px)]"
+                        className="ui-popover-in absolute z-30 w-64 max-w-[calc(100%-20px)] apple-popover rounded-2xl p-3 text-[11px] -translate-x-1/2 -translate-y-[calc(100%+10px)]"
                       >
-                        <div className="flex items-start justify-between gap-2 pb-1.5 mb-1.5 border-b border-slate-200 dark:border-slate-800">
+                        <div className="flex items-start justify-between gap-2 pb-1.5 mb-1.5 border-b border-black/[0.06] dark:border-white/[0.08]">
                           <div className="min-w-0">
-                            <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                            <div className="font-semibold text-[12px] tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
                               {selectedPoint.label}
                             </div>
-                            <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                            <div className="text-[10px] font-mono text-[#6e6e73] dark:text-[#a1a1aa]">
                               {selectedPoint.lat.toFixed(4)},{' '}
                               {selectedPoint.lon.toFixed(4)}
                             </div>
@@ -5337,9 +5811,9 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                             type="button"
                             onClick={() => setProfilePopupAnchor(null)}
                             aria-label="Cerrar detalle de perfil"
-                            className="p-0.5 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                            className="inline-flex items-center justify-center w-6 h-6 text-[#515154] dark:text-[#d4d4d8] hover:text-[#1d1d1f] dark:hover:text-white rounded-full bg-black/[0.06] dark:bg-white/[0.1] cursor-pointer shrink-0 transition-colors"
                           >
-                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            <X className="w-3 h-3" aria-hidden="true" />
                           </button>
                         </div>
                         <div className="space-y-1 text-[10px]">

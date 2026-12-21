@@ -280,27 +280,35 @@ export const GoogleSlidesModal: React.FC<GoogleSlidesModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+      className="fixed inset-0 z-[1300] flex items-end sm:items-center justify-center sm:p-4 bg-black/45 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="google-slides-modal-title"
+      onClick={onClose}
     >
-      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+      <div
+        className="ui-sheet-in w-full max-w-2xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col rounded-t-[26px] sm:rounded-[22px] apple-popover overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Mobile grab handle */}
+        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0" aria-hidden="true">
+          <span className="w-9 h-1 rounded-full bg-black/20 dark:bg-white/25" />
+        </div>
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 flex items-center justify-center shrink-0">
+        <div className="px-5 py-3.5 sm:py-4 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/12 dark:bg-amber-400/15 flex items-center justify-center shrink-0">
               <Presentation className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2
                 id="google-slides-modal-title"
-                className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate"
+                className="text-[14.5px] font-semibold tracking-[-0.015em] text-[#1d1d1f] dark:text-[#f5f5f7] truncate"
               >
-                Exportar Presentación Híbrida a Google Slides
+                Exportar a Google Slides
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                10 diapositivas (Ejecutiva + Técnica) con Google Slides, Drive y Sheets
+              <p className="text-[11.5px] text-[#6e6e73] dark:text-[#a1a1aa] truncate">
+                10 diapositivas híbridas con Drive y Sheets
               </p>
             </div>
           </div>
@@ -309,7 +317,7 @@ export const GoogleSlidesModal: React.FC<GoogleSlidesModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Cerrar"
-            className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-[#515154] dark:text-[#d4d4d8] hover:text-[#1d1d1f] dark:hover:text-white active:scale-95 transition-all cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -652,26 +660,25 @@ export const GoogleSlidesModal: React.FC<GoogleSlidesModalProps> = ({
       {/* Explicit Confirmation Dialog for Destructive Drive Operations */}
       {confirmTrashFile && (
         <div
-          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/70"
+          className="fixed inset-0 z-[1350] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="confirm-trash-title"
         >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4">
+          <div className="ui-popover-in w-full max-w-sm rounded-[22px] apple-popover p-5 space-y-4">
             <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-full bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-full bg-red-500/12 dark:bg-red-400/15 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400" aria-hidden="true" />
               </div>
               <div className="space-y-1">
                 <h3
                   id="confirm-trash-title"
-                  className="text-sm font-bold text-slate-900 dark:text-slate-100"
+                  className="text-[14px] font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7]"
                 >
-                  ¿Mover presentación a la papelera de Google Drive?
+                  ¿Mover a la papelera de Drive?
                 </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Se enviará a la papelera el archivo{' '}
-                  <strong>"{confirmTrashFile.name}"</strong> en tu Google Drive.
+                <p className="text-xs text-[#6e6e73] dark:text-[#a1a1aa] leading-relaxed">
+                  Se enviará a la papelera <strong className="text-[#1d1d1f] dark:text-[#f5f5f7]">"{confirmTrashFile.name}"</strong> en tu Google Drive.
                 </p>
               </div>
             </div>
@@ -680,7 +687,7 @@ export const GoogleSlidesModal: React.FC<GoogleSlidesModalProps> = ({
                 type="button"
                 onClick={() => setConfirmTrashFile(null)}
                 disabled={trashingFileId !== null}
-                className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="px-4 py-2 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-xs font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.1] dark:hover:bg-white/[0.15] active:scale-[0.97] transition-all cursor-pointer"
               >
                 Cancelar
               </button>
@@ -688,7 +695,7 @@ export const GoogleSlidesModal: React.FC<GoogleSlidesModalProps> = ({
                 type="button"
                 onClick={handleConfirmedTrash}
                 disabled={trashingFileId !== null}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#ff3b30] hover:bg-[#ff2d20] text-white text-xs font-semibold active:scale-[0.97] transition-all cursor-pointer disabled:opacity-60"
               >
                 {trashingFileId ? (
                   <>
@@ -696,7 +703,7 @@ export const GoogleSlidesModal: React.FC<GoogleSlidesModalProps> = ({
                     Moviendo...
                   </>
                 ) : (
-                  'Confirmar y mover a papelera'
+                  'Mover a papelera'
                 )}
               </button>
             </div>

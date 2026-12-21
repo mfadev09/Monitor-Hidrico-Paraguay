@@ -5,10 +5,13 @@ import {
   AlertOctagon,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Crosshair,
   ExternalLink,
   HelpCircle,
   MapPin,
+  Maximize2,
+  Minimize2,
   Plus,
   RefreshCw,
   Search,
@@ -18,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import {ParaguayDistrict} from '../data/paraguayDistricts';
+import {CustomSelect} from './CustomSelect';
 import {ToggleSwitch} from './ToggleSwitch';
 import {
   EvaluatedShelter,
@@ -44,6 +48,7 @@ interface RefugiosPanelProps {
   sheetSyncError: string | null;
   onSyncGoogleSheetNow: () => void;
   isVisible: boolean;
+  simplified?: boolean;
 }
 
 type ZoneFilter = 'all' | ShelterZoneStatus;
@@ -128,11 +133,14 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
   sheetSyncError,
   onSyncGoogleSheetNow,
   isVisible,
+  simplified = false,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const baseLayerRef = useRef<L.TileLayer | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const [mapVersion, setMapVersion] = useState<number>(0);
+  const savedViewRef = useRef<{center: [number, number]; zoom: number} | null>(null);
   const markersByIdRef = useRef<Map<string, L.CircleMarker>>(new Map());
 
   const [manualError, setManualError] = useState<string | null>(null);
@@ -147,6 +155,49 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
   const [sortMode, setSortMode] = useState<SortMode>('risk-desc');
   const [mapStyle, setMapStyle] = useState<MapLayerStyle>('osm');
   const [selectedShelterId, setSelectedShelterId] = useState<string | null>(null);
+  const [isMapFullscreen, setIsMapFullscreen] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
+
+  const toggleGroupExpanded = useCallback((key: string) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const refreshSize = () => {
+      try {
+        const el = mapContainerRef.current;
+        if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
+        mapRef.current?.invalidateSize({animate: false, pan: false});
+      } catch {
+        /* ignore */
+      }
+    };
+    const rafId = window.requestAnimationFrame(refreshSize);
+    const timerId = window.setTimeout(refreshSize, 200);
+    if (!isMapFullscreen) {
+      return () => {
+        window.cancelAnimationFrame(rafId);
+        window.clearTimeout(timerId);
+      };
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setIsMapFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [isMapFullscreen]);
 
   const [showManualForm, setShowManualForm] = useState(false);
   const [manualName, setManualName] = useState('');
@@ -356,34 +407,89 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
   }, [filteredShelters, groupMode]);
 
   useEffect(() => {
-    if (!mapContainerRef.current || mapRef.current) return;
+    if (!isVisible) {
+      setIsMapFullscreen(false);
+      return;
+    }
+    const container = mapContainerRef.current;
+    if (!container) return;
 
-    const map = L.map(mapContainerRef.current, {
-      center: [district.lat, district.lon],
-      zoom: 12,
-      zoomControl: true,
-    });
+    let cancelled = false;
+    let initRafId = 0;
+    let resizeRafId = 0;
+    let ro: ResizeObserver | null = null;
+    let map: L.Map | null = null;
 
-    const markersLayer = L.layerGroup().addTo(map);
-    mapRef.current = map;
-    markersLayerRef.current = markersLayer;
+    const mountFreshMap = () => {
+      if (cancelled || map) return;
+      if (container.clientWidth === 0 || container.clientHeight === 0) {
+        initRafId = requestAnimationFrame(mountFreshMap);
+        return;
+      }
+
+      const saved = savedViewRef.current;
+      map = L.map(container, {
+        center: saved ? saved.center : [district.lat, district.lon],
+        zoom: saved ? saved.zoom : 12,
+        zoomControl: true,
+        fadeAnimation: false,
+      });
+
+      const markersLayer = L.layerGroup().addTo(map);
+      mapRef.current = map;
+      markersLayerRef.current = markersLayer;
+
+      ro = new ResizeObserver(() => {
+        if (resizeRafId) cancelAnimationFrame(resizeRafId);
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = 0;
+          if (
+            !mapRef.current ||
+            container.clientWidth === 0 ||
+            container.clientHeight === 0
+          ) {
+            return;
+          }
+          try {
+            mapRef.current.invalidateSize({animate: false, pan: false});
+          } catch {
+            /* ignore detached map */
+          }
+        });
+      });
+      ro.observe(container);
+
+      setMapVersion((v) => v + 1);
+    };
+
+    mountFreshMap();
 
     return () => {
-      map.remove();
+      cancelled = true;
+      if (initRafId) cancelAnimationFrame(initRafId);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
+      ro?.disconnect();
+      if (map) {
+        try {
+          const size = map.getSize();
+          if (size.x > 0 && size.y > 0) {
+            const c = map.getCenter();
+            savedViewRef.current = {
+              center: [c.lat, c.lng],
+              zoom: map.getZoom(),
+            };
+          }
+        } catch {
+          /* ignore */
+        }
+        map.remove();
+      }
       mapRef.current = null;
       baseLayerRef.current = null;
       markersLayerRef.current = null;
     };
-  }, []);
-
-  useEffect(() => {
-    if (isVisible && mapRef.current) {
-      const timer = setTimeout(() => {
-        mapRef.current?.invalidateSize();
-      }, 60);
-      return () => clearTimeout(timer);
-    }
-  }, [isVisible]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isVisible, simplified]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -396,20 +502,29 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
     const url =
       mapStyle === 'satellite'
         ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+        : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
 
     const attribution =
-      mapStyle === 'satellite' ? 'Esri World Imagery' : '&copy; OpenStreetMap';
+      mapStyle === 'satellite'
+        ? 'Esri World Imagery'
+        : '&copy; Esri &middot; OpenStreetMap';
 
-    const layer = L.tileLayer(url, {maxZoom: 19, attribution}).addTo(map);
+    const layer = L.tileLayer(url, {
+      maxNativeZoom: 18,
+      maxZoom: 19,
+      attribution,
+      opacity: 1,
+      zIndex: 1,
+    }).addTo(map);
     layer.bringToBack();
     baseLayerRef.current = layer;
-  }, [mapStyle]);
+  }, [mapStyle, mapVersion]);
 
   const fitMapToShelters = useCallback(
     (list: EvaluatedShelter[]) => {
       const map = mapRef.current;
-      if (!map) return;
+      const el = mapContainerRef.current;
+      if (!map || !el || el.clientWidth === 0 || el.clientHeight === 0) return;
       const coords = list
         .filter((s) => s.lat !== null && s.lon !== null)
         .map((s) => [s.lat!, s.lon!] as [number, number]);
@@ -460,18 +575,18 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
             : '';
 
       const popupHtml = `
-        <div class="map-popup-root" style="min-width: 230px;">
-          <div class="map-popup-title" style="font-size: 13px; margin-bottom: 4px;">
+        <div class="map-popup-root" style="min-width: 224px;">
+          <div class="map-popup-title">
             ${s.externalId ? `<span class="map-popup-id">${s.externalId}</span> ` : ''}${s.name.replace(/</g, '&lt;')}
           </div>
-          <div style="display:inline-block; padding: 2px 7px; border-radius: 4px; font-weight: 600; font-size: 11px; color: #fff; background:${style.color}; margin-bottom: 6px;">
+          <div class="map-popup-badge" style="background:${style.color};">
             ${s.zoneLabel}${s.iriScore !== null ? ` · IRI ${s.iriScore}/100` : ''}
           </div>
           <div class="map-popup-meta">
-            <div><strong>Zona / Sector:</strong> ${(s.neighborhood || s.groupName || s.nearestDistrictName).replace(/</g, '&lt;')}</div>
+            <div><strong>Zona:</strong> ${(s.neighborhood || s.groupName || s.nearestDistrictName).replace(/</g, '&lt;')}</div>
             <div><strong>Cota SRTM:</strong> ${elevText} (${heightText})</div>
             ${capDisplay ? `<div><strong>Capacidad:</strong> ${capDisplay}</div>` : ''}
-            ${s.type ? `<div><strong>Propietario / Tipo:</strong> ${s.type.replace(/</g, '&lt;')}</div>` : ''}
+            ${s.type ? `<div><strong>Tipo:</strong> ${s.type.replace(/</g, '&lt;')}</div>` : ''}
             ${s.contactPhone ? `<div><strong>Contacto:</strong> ${s.contactPhone.replace(/</g, '&lt;')}</div>` : ''}
           </div>
           ${
@@ -493,10 +608,11 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
       marker.addTo(layer);
       markersByIdRef.current.set(s.id, marker);
     }
-  }, [filteredShelters, selectedShelterId]);
+  }, [filteredShelters, selectedShelterId, mapVersion]);
 
   const didAutoFitRef = useRef(false);
   useEffect(() => {
+    if (!mapRef.current || mapVersion === 0) return;
     if (evaluatedShelters.length > 0 && !didAutoFitRef.current) {
       const hasCoords = evaluatedShelters.some((s) => s.lat !== null && s.lon !== null);
       if (hasCoords) {
@@ -506,7 +622,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
     } else if (evaluatedShelters.length === 0) {
       didAutoFitRef.current = false;
     }
-  }, [evaluatedShelters, fitMapToShelters]);
+  }, [evaluatedShelters, fitMapToShelters, mapVersion]);
 
   const focusShelterOnMap = (shelter: EvaluatedShelter) => {
     setSelectedShelterId(shelter.id);
@@ -605,15 +721,16 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
   const activeError = manualError || sheetSyncError;
 
   return (
-    <div className="space-y-5">
-      {/* Header + Live Sync */}
-      <section className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
+    <div className="space-y-4 sm:space-y-5 w-full min-w-0">
+      {/* Header + Live Sync (Technical mode only) */}
+      {!simplified ? (
+      <section className="apple-surface rounded-[22px] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Red de Refugios y Albergues · Verificación de Zonas de Riesgo
             </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 max-w-3xl">
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 max-w-3xl">
               Conectado en tiempo real a la matriz oficial de refugios. Cada ubicación de Google Maps se cruza con elevación SRTM y la cota del río para clasificarla en Zona Segura, Zona Riesgosa o Zona Crítica.
             </p>
           </div>
@@ -799,14 +916,22 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
           </form>
         )}
       </section>
+      ) : activeError ? (
+        <div className="border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200 rounded-2xl px-3.5 py-2.5 text-xs flex items-center gap-2">
+          <AlertOctagon className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{activeError}</span>
+        </div>
+      ) : null}
 
       {/* 4-Column Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Total Refugios</div>
-          <div className="text-xl font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100 mt-1">
-            {stats.total}
-            <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-2">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="apple-surface rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 min-w-0">
+          <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">Total Refugios</div>
+          <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-2 mt-0.5 sm:mt-1">
+            <span className="text-lg sm:text-xl font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100 leading-tight">
+              {stats.total}
+            </span>
+            <span className="text-[10.5px] sm:text-xs font-normal text-slate-500 dark:text-slate-400 truncate">
               {stats.totalFamilies > 0
                 ? `${stats.totalFamilies.toLocaleString('es-PY')} fam.`
                 : stats.totalPeople > 0
@@ -816,14 +941,16 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
           </div>
         </div>
 
-        <div className="border border-emerald-200 dark:border-emerald-900/70 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
-          <div className="text-xs font-medium text-emerald-800 dark:text-emerald-400 inline-flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-            Zona Segura
+        <div className="apple-surface rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 border-emerald-500/20 dark:border-emerald-400/20 min-w-0">
+          <div className="text-[11px] sm:text-xs font-medium text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5 max-w-full">
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">Zona Segura</span>
           </div>
-          <div className="text-xl font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400 mt-1">
-            {stats.segura}
-            <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-2">
+          <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-2 mt-0.5 sm:mt-1">
+            <span className="text-lg sm:text-xl font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400 leading-tight">
+              {stats.segura}
+            </span>
+            <span className="text-[10.5px] sm:text-xs font-normal text-slate-500 dark:text-slate-400 truncate">
               {stats.safeFamilies > 0
                 ? `${stats.safeFamilies.toLocaleString('es-PY')} fam.`
                 : stats.safePeople > 0
@@ -833,14 +960,16 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
           </div>
         </div>
 
-        <div className="border border-amber-200 dark:border-amber-900/70 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
-          <div className="text-xs font-medium text-amber-800 dark:text-amber-400 inline-flex items-center gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-            Zona Riesgosa
+        <div className="apple-surface rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 border-amber-500/25 dark:border-amber-400/20 min-w-0">
+          <div className="text-[11px] sm:text-xs font-medium text-amber-700 dark:text-amber-400 inline-flex items-center gap-1.5 max-w-full">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">Zona Riesgosa</span>
           </div>
-          <div className="text-xl font-mono tabular-nums font-bold text-amber-700 dark:text-amber-400 mt-1">
-            {stats.riesgosa}
-            <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-2">
+          <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-2 mt-0.5 sm:mt-1">
+            <span className="text-lg sm:text-xl font-mono tabular-nums font-bold text-amber-700 dark:text-amber-400 leading-tight">
+              {stats.riesgosa}
+            </span>
+            <span className="text-[10.5px] sm:text-xs font-normal text-slate-500 dark:text-slate-400 truncate">
               {stats.riskyFamilies > 0
                 ? `${stats.riskyFamilies.toLocaleString('es-PY')} fam.`
                 : stats.riskyPeople > 0
@@ -850,14 +979,16 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
           </div>
         </div>
 
-        <div className="border border-red-200 dark:border-red-900/70 bg-white dark:bg-slate-900 rounded-lg px-4 py-3">
-          <div className="text-xs font-medium text-red-800 dark:text-red-400 inline-flex items-center gap-1.5">
-            <AlertOctagon className="w-3.5 h-3.5" aria-hidden="true" />
-            Zona Crítica
+        <div className="apple-surface rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 border-red-500/20 dark:border-red-400/20 min-w-0">
+          <div className="text-[11px] sm:text-xs font-medium text-red-700 dark:text-red-400 inline-flex items-center gap-1.5 max-w-full">
+            <AlertOctagon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">Zona Crítica</span>
           </div>
-          <div className="text-xl font-mono tabular-nums font-bold text-red-700 dark:text-red-400 mt-1">
-            {stats.critica}
-            <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-2">
+          <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-2 mt-0.5 sm:mt-1">
+            <span className="text-lg sm:text-xl font-mono tabular-nums font-bold text-red-700 dark:text-red-400 leading-tight">
+              {stats.critica}
+            </span>
+            <span className="text-[10.5px] sm:text-xs font-normal text-slate-500 dark:text-slate-400 truncate">
               {stats.criticalFamilies > 0
                 ? `${stats.criticalFamilies.toLocaleString('es-PY')} fam.`
                 : stats.criticalPeople > 0
@@ -869,40 +1000,46 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
       </div>
 
       {/* Interactive Map */}
-      <section className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-semibold text-slate-800 dark:text-slate-200">
-              Criterio de evaluación hídrica:
+      <section className="apple-surface rounded-[22px] overflow-hidden">
+        <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa]/90 dark:bg-[#171922]/70 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+          {simplified ? (
+            <div className="text-xs font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+              Mapa de refugios
+            </div>
+          ) : (
+          <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
+            <span className="hidden sm:inline font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+              Criterio:
             </span>
-            <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/80 dark:bg-slate-800 rounded-md">
+            <div className="inline-flex items-center gap-0.5 p-1 bg-black/[0.055] dark:bg-white/[0.08] rounded-xl overflow-x-auto no-scrollbar max-w-full">
               <button
                 type="button"
                 onClick={() => onBaselineModeChange('nearest-district')}
-                className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors ${
+                className={`px-2.5 py-1 rounded-[8px] text-[11.5px] sm:text-xs font-medium cursor-pointer transition-all whitespace-nowrap ${
                   baselineMode === 'nearest-district'
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.1)]'
+                    : 'text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white'
                 }`}
               >
-                Cota local de cada distrito
+                Cota local
               </button>
               <button
                 type="button"
                 onClick={() => onBaselineModeChange('active-viewer')}
-                className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors ${
+                className={`px-2.5 py-1 rounded-[8px] text-[11.5px] sm:text-xs font-medium cursor-pointer transition-all whitespace-nowrap ${
                   baselineMode === 'active-viewer'
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.1)]'
+                    : 'text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white'
                 }`}
               >
-                Simular cota visor ({riverBaselineM.toFixed(1)} m)
+                Simular visor ({riverBaselineM.toFixed(1)} m)
               </button>
             </div>
           </div>
+          )}
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/80 dark:bg-slate-800 rounded-md">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
+            <div className="inline-flex items-center gap-0.5 p-1 bg-black/[0.055] dark:bg-white/[0.08] rounded-xl">
               {(
                 [
                   {id: 'satellite', label: 'Satélite'},
@@ -913,10 +1050,10 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   key={layer.id}
                   type="button"
                   onClick={() => setMapStyle(layer.id)}
-                  className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors ${
+                  className={`px-2.5 py-1 rounded-[8px] text-[11.5px] sm:text-xs font-medium cursor-pointer transition-all whitespace-nowrap ${
                     mapStyle === layer.id
-                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.1)]'
+                      : 'text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white'
                   }`}
                 >
                   {layer.label}
@@ -927,43 +1064,126 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
             <button
               type="button"
               onClick={() => fitMapToShelters(filteredShelters)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-white/[0.06] hover:bg-black/[0.04] dark:hover:bg-white/[0.11] border border-black/[0.09] dark:border-white/[0.11] rounded-full cursor-pointer whitespace-nowrap"
             >
-              <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
-              Centrar puntos
+              <Crosshair className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+              Centrar
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsMapFullscreen((v) => !v)}
+              aria-label={isMapFullscreen ? 'Salir de pantalla completa' : 'Ver mapa de refugios en pantalla completa'}
+              title="Pantalla completa"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-white/[0.06] hover:bg-black/[0.04] dark:hover:bg-white/[0.11] border border-black/[0.09] dark:border-white/[0.11] rounded-full cursor-pointer whitespace-nowrap"
+            >
+              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Expandir</span>
             </button>
           </div>
         </div>
 
         <div className="relative">
-          <div ref={mapContainerRef} className="w-full h-[400px] bg-slate-100 dark:bg-slate-950 z-0" />
-          <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-600 dark:text-slate-400">
-            <div className="flex flex-wrap items-center gap-4">
-              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800 dark:text-emerald-400">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
-                Zona Segura (&ge; +18 m s/río, IRI &lt; 28)
-              </span>
-              <span className="inline-flex items-center gap-1.5 font-medium text-amber-800 dark:text-amber-400">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block" />
-                Zona Riesgosa (+6 a +18 m s/río, IRI 28–71)
-              </span>
-              <span className="inline-flex items-center gap-1.5 font-medium text-red-800 dark:text-red-400">
-                <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" />
-                Zona Crítica (&lt; +6 m s/río o IRI &ge; 72)
-              </span>
-            </div>
-            <span className="font-mono text-slate-500 dark:text-slate-400">
-              Elevación real: AWS Terrarium SRTM · {stats.sinCoords > 0 ? `${stats.sinCoords} refugios sin enlace Maps` : 'Todos georreferenciados'}
-            </span>
+          <div
+            className={
+              isMapFullscreen
+                ? 'apple-map-fullscreen bg-[#e8ecf2] dark:bg-[#181c26] overflow-hidden'
+                : 'relative isolate z-0 w-full h-[340px] sm:h-[400px] bg-[#e8ecf2] dark:bg-[#181c26] overflow-hidden'
+            }
+          >
+            <div ref={mapContainerRef} className="w-full h-full" />
+            {isMapFullscreen ? (
+              <div
+                style={{top: 'max(env(safe-area-inset-top, 0px), 12px)'}}
+                className="absolute inset-x-3 z-[980] flex items-center justify-between gap-2 pointer-events-none"
+              >
+                <div className="apple-map-control pointer-events-auto rounded-full px-3.5 h-10 inline-flex items-center gap-2 text-xs font-semibold min-w-0 max-w-[58vw]">
+                  <span className="truncate">Red de refugios ({filteredShelters.length})</span>
+                </div>
+                <div className="flex items-center gap-2 pointer-events-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => fitMapToShelters(filteredShelters)}
+                    aria-label="Centrar puntos"
+                    className="apple-map-control h-10 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold active:scale-95 cursor-pointer"
+                  >
+                    <Crosshair className="w-4 h-4 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+                    <span className="hidden sm:inline">Centrar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsMapFullscreen(false)}
+                    aria-label="Salir de pantalla completa"
+                    className="apple-map-control h-10 px-3.5 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold active:scale-95 cursor-pointer"
+                  >
+                    <Minimize2 className="w-4 h-4" aria-hidden="true" />
+                    <span>Salir</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsMapFullscreen(true)}
+                aria-label="Expandir mapa a pantalla completa"
+                title="Pantalla completa"
+                className="apple-map-control absolute top-3 right-3 z-[900] w-9 h-9 rounded-full inline-flex items-center justify-center active:scale-95 cursor-pointer"
+              >
+                <Maximize2 className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <div
+            className={`px-3.5 sm:px-4 border-t border-black/[0.06] dark:border-white/[0.08] bg-white dark:bg-[#13151c] ${
+              simplified
+                ? 'py-3 text-xs sm:text-[13px]'
+                : 'py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-[10.5px] sm:text-[11px] text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            {simplified ? (
+              <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 sm:gap-x-5 sm:gap-y-2">
+                <span className="inline-flex items-center gap-2 font-medium text-emerald-800 dark:text-emerald-300">
+                  <span className="w-3 h-3 rounded-full bg-emerald-600 shrink-0 inline-block" />
+                  Segura · terreno alto
+                </span>
+                <span className="inline-flex items-center gap-2 font-medium text-amber-800 dark:text-amber-300">
+                  <span className="w-3 h-3 rounded-full bg-amber-500 shrink-0 inline-block" />
+                  Precaución · intermedia
+                </span>
+                <span className="inline-flex items-center gap-2 font-medium text-red-800 dark:text-red-300">
+                  <span className="w-3 h-3 rounded-full bg-red-600 shrink-0 inline-block" />
+                  Peligro · zona baja
+                </span>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800 dark:text-emerald-400">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
+                    Zona Segura (≥ +18 m s/río, IRI &lt; 28)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-amber-800 dark:text-amber-400">
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block" />
+                    Zona Riesgosa (+6 a +18 m s/río, IRI 28–71)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-red-800 dark:text-red-400">
+                    <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" />
+                    Zona Crítica (&lt; +6 m s/río o IRI ≥ 72)
+                  </span>
+                </div>
+                <span className="font-mono text-slate-500 dark:text-slate-400">
+                  Elevación real: AWS Terrarium SRTM · {stats.sinCoords > 0 ? `${stats.sinCoords} refugios sin enlace Maps` : 'Todos georreferenciados'}
+                </span>
+              </>
+            )}
           </div>
         </div>
       </section>
 
       {/* Organized Shelter Directory */}
-      <section className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden">
+      <section className="apple-surface rounded-[22px] overflow-hidden">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md">
+            <div className="flex items-center gap-1 p-1 bg-black/[0.05] dark:bg-white/[0.07] rounded-xl overflow-x-auto no-scrollbar sm:flex-wrap">
               {(
                 [
                   {id: 'all', label: `Todos (${stats.total})`},
@@ -1011,49 +1231,84 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
               </div>
 
               {availableGroups.length > 0 && (
-                <select
-                  aria-label="Filtrar por grupo"
+                <CustomSelect
+                  ariaLabel="Filtrar por grupo"
                   value={groupFilter}
-                  onChange={(e) => setGroupFilter(e.target.value)}
-                  className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md text-xs"
-                >
-                  <option value="Todos">Todos los sectores</option>
-                  {availableGroups.map((g) => (
-                    <option key={g} value={g}>
-                      Grupo {g}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setGroupFilter(val)}
+                  searchable={false}
+                  options={[
+                    {value: 'Todos', label: 'Todos los sectores'},
+                    ...availableGroups.map((g) => ({
+                      value: g,
+                      label: `Grupo ${g}`,
+                    })),
+                  ]}
+                  className="px-2.5 py-1.5 bg-white dark:bg-[#1c1f29] border border-black/[0.12] dark:border-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] rounded-xl text-xs"
+                />
               )}
 
-              <select
-                aria-label="Agrupar lista"
+              <CustomSelect
+                ariaLabel="Agrupar lista"
                 value={groupMode}
-                onChange={(e) => setGroupMode(e.target.value as GroupMode)}
-                className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md text-xs"
-              >
-                <option value="zone">Agrupar por Zona (Crítica / Riesgosa / Segura)</option>
-                {availableGroups.length > 0 && (
-                  <option value="macrogroup">Agrupar por Sector (NORTE / CHACARITA / SUR)</option>
-                )}
-                <option value="district">Agrupar por Distrito</option>
-                <option value="flat">Lista continua</option>
-              </select>
+                onChange={(val) => setGroupMode(val as GroupMode)}
+                searchable={false}
+                options={[
+                  {value: 'zone', label: 'Agrupar por Zona (Crítica / Riesgosa / Segura)'},
+                  ...(availableGroups.length > 0
+                    ? [
+                        {
+                          value: 'macrogroup',
+                          label: 'Agrupar por Sector (NORTE / CHACARITA / SUR)',
+                        },
+                      ]
+                    : []),
+                  {value: 'district', label: 'Agrupar por Distrito'},
+                  {value: 'flat', label: 'Lista continua'},
+                ]}
+                className="px-2.5 py-1.5 bg-white dark:bg-[#1c1f29] border border-black/[0.12] dark:border-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] rounded-xl text-xs"
+              />
 
-              <select
-                aria-label="Ordenar refugios"
+              <CustomSelect
+                ariaLabel="Ordenar refugios"
                 value={sortMode}
-                onChange={(e) => setSortMode(e.target.value as SortMode)}
-                className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md text-xs"
-              >
-                <option value="risk-desc">Mayor riesgo primero</option>
-                <option value="risk-asc">Más seguros primero</option>
-                <option value="capacity-desc">Mayor capacidad</option>
-                <option value="name-asc">Nombre (A–Z)</option>
-              </select>
+                align="right"
+                onChange={(val) => setSortMode(val as SortMode)}
+                searchable={false}
+                options={[
+                  {value: 'risk-desc', label: 'Mayor riesgo primero'},
+                  {value: 'risk-asc', label: 'Más seguros primero'},
+                  {value: 'capacity-desc', label: 'Mayor capacidad'},
+                  {value: 'name-asc', label: 'Nombre (A–Z)'},
+                ]}
+                className="px-2.5 py-1.5 bg-white dark:bg-[#1c1f29] border border-black/[0.12] dark:border-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7] rounded-xl text-xs"
+              />
             </div>
           </div>
         </div>
+
+        {groupedSections.length > 0 && (
+          <div className="px-4 py-2 bg-black/[0.015] dark:bg-white/[0.02] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+            <span className="text-[#6e6e73] dark:text-[#a1a1aa]">
+              {searchQuery.trim().length > 0
+                ? `${filteredShelters.length} coincidencias`
+                : 'Tocá una categoría para desplegar toda la lista'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const allKeys = groupedSections.map((g) => g.key);
+                const allOpen =
+                  allKeys.length > 0 && allKeys.every((k) => expandedGroups.has(k));
+                setExpandedGroups(allOpen ? new Set() : new Set(allKeys));
+              }}
+              className="font-semibold text-[#0071e3] dark:text-[#2997ff] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
+            >
+              {groupedSections.every((g) => expandedGroups.has(g.key))
+                ? 'Contraer todo'
+                : 'Expandir todo'}
+            </button>
+          </div>
+        )}
 
         {filteredShelters.length === 0 ? (
           <div className="p-10 text-center space-y-2">
@@ -1068,7 +1323,9 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
               {sheetSyncing
                 ? 'Estamos resolviendo los enlaces de Google Maps y calculando las cotas SRTM de cada punto.'
-                : 'Haz clic en "Sincronizar ahora" o ajusta los filtros de búsqueda.'}
+                : simplified
+                  ? 'Ajustá el filtro o la búsqueda para ver otros refugios.'
+                  : 'Haz clic en "Sincronizar ahora" o ajusta los filtros de búsqueda.'}
             </p>
           </div>
         ) : (
@@ -1085,30 +1342,49 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                 (acc, item) => acc + (item.capacityPeople ?? 0),
                 0
               );
+              const isExpanded =
+                searchQuery.trim().length > 0 || expandedGroups.has(group.key);
 
               return (
                 <div key={group.key}>
-                  <div
-                    className={`px-4 py-2.5 text-xs font-semibold flex items-center justify-between border-b border-slate-200 dark:border-slate-800 ${
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleGroupExpanded(group.key)}
+                    className={`w-full px-4 py-3 text-left text-xs font-semibold flex items-center justify-between gap-3 cursor-pointer transition-colors hover:brightness-[0.98] dark:hover:brightness-110 ${
+                      isExpanded ? 'border-b border-slate-200 dark:border-slate-800' : ''
+                    } ${
                       headerStyles
                         ? `${headerStyles.bgClass} ${headerStyles.textClass}`
                         : 'bg-slate-50 dark:bg-slate-800/60 text-slate-800 dark:text-slate-200'
                     }`}
                   >
-                    <span className="inline-flex items-center gap-2">
-                      {group.status && <ZoneIcon status={group.status} />}
-                      {group.title}
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      {group.status && <ZoneIcon status={group.status} className="w-4 h-4 shrink-0" />}
+                      <span className="truncate">{group.title}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-black/[0.08] dark:bg-white/[0.12] text-[10.5px] font-semibold tabular-nums shrink-0">
+                        {group.items.length}
+                      </span>
                     </span>
-                    <span className="font-mono tabular-nums text-[11px] opacity-85">
-                      {groupFam > 0
-                        ? `${groupFam.toLocaleString('es-PY')} familias`
-                        : groupPeople > 0
-                          ? `${groupPeople.toLocaleString('es-PY')} personas`
-                          : ''}
+                    <span className="inline-flex items-center gap-2 shrink-0">
+                      <span className="hidden sm:inline tabular-nums text-[11px] opacity-85 font-medium">
+                        {groupFam > 0
+                          ? `${groupFam.toLocaleString('es-PY')} familias`
+                          : groupPeople > 0
+                            ? `${groupPeople.toLocaleString('es-PY')} personas`
+                            : ''}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform duration-200 ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
                     </span>
-                  </div>
+                  </button>
 
-                  <div className="overflow-x-auto">
+                  {isExpanded && (
+                  <div className="overflow-x-auto ui-fade-in">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-slate-950/40">
@@ -1265,6 +1541,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                       </tbody>
                     </table>
                   </div>
+                  )}
                 </div>
               );
             })}
