@@ -1,6 +1,10 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import L from 'leaflet';
 import {apiUrl} from '../utils/apiBase';
+import {
+  fetchBuildingsInPolygon,
+  type BarrioGeoFeature,
+} from '../utils/barrioExposureScanner';
 import buffer from '@turf/buffer';
 import booleanPointInPolygon from '@turf/boolean-point-in-polygon';
 import bbox from '@turf/bbox';
@@ -934,6 +938,11 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
   } | null>(null);
   const [profileLatOffsetKm, setProfileLatOffsetKm] = useState<number>(0);
 
+  const [showBarriosLayer, setShowBarriosLayer] = useState<boolean>(true);
+  const [barrioSelectionActive, setBarrioSelectionActive] = useState<boolean>(false);
+  const [barriosGeoFeatures, setBarriosGeoFeatures] = useState<
+    BarrioGeoFeature[]
+  >([]);
   const [realDistrictFeature, setRealDistrictFeature] = useState<Feature<
     Polygon | MultiPolygon
   > | null>(null);
@@ -1028,6 +1037,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setClickPopupOpen(false);
+        setBarrioSelectionActive(false);
         setProfilePopupAnchor(null);
       }
     };
@@ -1065,6 +1075,53 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     };
   }, [district.id, district.name, district.gaulAdm2, district.lat, district.lon]);
 
+  // Fetch official INE 2024 barrios/localidades for the active district
+  useEffect(() => {
+    if (!showBarriosLayer) {
+      setBarriosGeoFeatures([]);
+      return;
+    }
+    let active = true;
+    const ctrl = new AbortController();
+    fetch(
+      apiUrl(
+        `/api/geo/barrios?district=${encodeURIComponent(district.name)}&dpto=${encodeURIComponent(district.department)}`
+      ),
+      {signal: ctrl.signal}
+    )
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP error'))))
+      .then((data: {features?: Array<Feature<Polygon | MultiPolygon, {barrio?: string; distrito?: string; dpto?: string; claveBar?: string}>>}) => {
+        if (!active) return;
+        setBarriosGeoFeatures(Array.isArray(data.features) ? data.features : []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setBarriosGeoFeatures([]);
+      });
+
+    return () => {
+      active = false;
+      ctrl.abort();
+    };
+  }, [showBarriosLayer, district.id, district.name, district.department]);
+
+  const selectedBarrio = useMemo(() => {
+    if (!showBarriosLayer || !barrioSelectionActive || barriosGeoFeatures.length === 0) {
+      return null;
+    }
+    const pt: [number, number] = [selectedPoint.lon, selectedPoint.lat];
+    for (const f of barriosGeoFeatures) {
+      try {
+        if (booleanPointInPolygon(pt, f)) {
+          return f;
+        }
+      } catch {
+        // ignore invalid polygon geometry
+      }
+    }
+    return null;
+  }, [showBarriosLayer, barrioSelectionActive, barriosGeoFeatures, selectedPoint.lat, selectedPoint.lon]);
+
   // Reset inspected point on district switch
   useEffect(() => {
     if (district.id === 'asuncion') {
@@ -1085,6 +1142,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     setClickPopupOpen(false);
     setProfilePopupAnchor(null);
     setClickedRealSrtm(null);
+    setBarrioSelectionActive(false);
     buildingsAbortRef.current?.abort();
     buildingsAbortRef.current = null;
     buildingsMapRef.current.clear();
@@ -1094,7 +1152,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     setImportedBuildings([]);
     setImportedFileLabel(null);
     setImportError(null);
-    setBuildingsStatus('zoom-required');
+    setBuildingsStatus('idle');
   }, [district.id, district.lat, district.lon, district.name]);
 
   const isGaul = aoiMode === 'fao-gaul-buffer';
@@ -2239,6 +2297,66 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       }).addTo(vectorGroup);
     }
 
+    if (showBarriosLayer && barriosGeoFeatures.length > 0) {
+      let selectedLayer: L.Path | null = null;
+      L.geoJSON(
+        {
+          type: 'FeatureCollection',
+          features: barriosGeoFeatures,
+        } as unknown as GeoJSON.GeoJsonObject,
+        {
+          style: (feature) => {
+            const props = feature?.properties as {claveBar?: string; barrio?: string} | undefined;
+            const selProps = selectedBarrio?.properties;
+            const isSelected = Boolean(
+              selProps &&
+                ((props?.claveBar && props.claveBar === selProps.claveBar) ||
+                  (!props?.claveBar && props?.barrio === selProps.barrio))
+            );
+            return isSelected
+              ? {
+                  color: '#f59e0b',
+                  weight: 3,
+                  opacity: 0.95,
+                  fillColor: '#fbbf24',
+                  fillOpacity: 0.16,
+                }
+              : {
+                  color: '#7c3aed',
+                  weight: 1.15,
+                  opacity: 0.55,
+                  dashArray: '3 3',
+                  fillColor: '#8b5cf6',
+                  fillOpacity: 0.02,
+                };
+          },
+          onEachFeature: (feature, layer) => {
+            const props = feature.properties as {barrio?: string; claveBar?: string} | undefined;
+            const selProps = selectedBarrio?.properties;
+            const isSelected = Boolean(
+              selProps &&
+                ((props?.claveBar && props.claveBar === selProps.claveBar) ||
+                  (!props?.claveBar && props?.barrio === selProps.barrio))
+            );
+            if (isSelected && 'bringToFront' in layer) {
+              selectedLayer = layer as L.Path;
+            }
+            const nombre = props?.barrio?.trim();
+            if (nombre) {
+              layer.bindTooltip(`${nombre}`, {
+                sticky: true,
+                direction: 'top',
+                className: 'text-xs font-medium',
+              });
+            }
+          },
+        }
+      ).addTo(vectorGroup);
+      if (selectedLayer) {
+        (selectedLayer as L.Path).bringToFront();
+      }
+    }
+
     // West-to-East cross-section reference line across active bounds
     const [west, south, east, north] = activeBbox;
     const midLat = (south + north) / 2;
@@ -2260,150 +2378,79 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     realDistrictFeature,
     fallbackPolygon,
     bufferGeoFeature,
+    showBarriosLayer,
+    barriosGeoFeatures,
+    selectedBarrio,
     activeBbox,
     profileLatOffsetKm,
   ]);
 
-  // Fetch real HDX building footprints strictly for the currently visible zoomed-in viewport
-  const fetchBoxBuildings = useCallback(
-    async (
-      qSouth: number,
-      qWest: number,
-      qNorth: number,
-      qEast: number,
-      limit = 1100,
-      signal?: AbortSignal
-    ): Promise<RealBuildingFootprint[]> => {
-      const boxKey = `${district.id}:${qSouth},${qWest},${qNorth},${qEast}:L${limit}`;
-      const cachedBox = buildingsBoxCacheRef.current.get(boxKey);
-      if (cachedBox) {
-        return cachedBox;
-      }
-
-      const resp = await fetch(
-        apiUrl(
-          `/api/geo/buildings?south=${qSouth}&west=${qWest}&north=${qNorth}&east=${qEast}&limit=${limit}`
-        ),
-        {signal}
-      );
-      if (!resp.ok) throw new Error('HTTP error');
-      const data = (await resp.json()) as BuildingsApiResponse;
-      queriedBuildingBoxesRef.current.add(boxKey);
-      if (data.source) setBuildingsSource(data.source);
-
-      if (buildingsBoxCacheRef.current.size >= 30) {
-        const oldest = buildingsBoxCacheRef.current.keys().next().value;
-        if (oldest) buildingsBoxCacheRef.current.delete(oldest);
-      }
-      buildingsBoxCacheRef.current.set(boxKey, data.buildings);
-      return data.buildings;
-    },
-    [district.id]
-  );
-
-  const fetchBuildingsForViewport = useCallback(async () => {
-    if (!showPolysOverlay || importedBuildings.length > 0) return;
-    const map = leafletMapRef.current;
-    if (!map) return;
-
-    const zoom = map.getZoom();
-    setMapZoom(zoom);
-    const b = map.getBounds();
-    const south = b.getSouth();
-    const west = b.getWest();
-    const north = b.getNorth();
-    const east = b.getEast();
-    const spanLat = north - south;
-    const spanLon = east - west;
-
-    // Only load & draw buildings when zoomed in on a local area (zoom >= 14 & bounded viewport)
-    if (zoom < 14 || spanLat > 0.06 || spanLon > 0.075) {
-      if (buildingsAbortRef.current) {
-        buildingsAbortRef.current.abort();
-        buildingsAbortRef.current = null;
-      }
+  // Load HDX building footprints ONLY when a barrio is explicitly selected; pause when deselected
+  useEffect(() => {
+    if (!showPolysOverlay || importedBuildings.length > 0 || !selectedBarrio) {
+      buildingsAbortRef.current?.abort();
+      buildingsAbortRef.current = null;
       setRealBuildings((prev) => (prev.length === 0 ? prev : []));
-      setBuildingsStatus('zoom-required');
+      setBuildingsStatus('idle');
       return;
     }
 
-    // Query strictly the current visible frame (clamped max 0.05° span)
-    const midLat = (south + north) / 2;
-    const midLon = (west + east) / 2;
-    const halfLat = Math.min(0.025, Math.max(0.002, spanLat / 2));
-    const halfLon = Math.min(0.025, Math.max(0.002, spanLon / 2));
-
-    const qSouth = Number((midLat - halfLat).toFixed(3));
-    const qNorth = Number((midLat + halfLat).toFixed(3));
-    const qWest = Number((midLon - halfLon).toFixed(3));
-    const qEast = Number((midLon + halfLon).toFixed(3));
-    const dynamicLimit = zoom >= 16 ? 1500 : zoom >= 15 ? 1100 : 800;
+    const barrioKey = `${district.id}:${selectedBarrio.properties?.claveBar || selectedBarrio.properties?.barrio || ''}`;
+    const cached = buildingsBoxCacheRef.current.get(barrioKey);
+    if (cached) {
+      setRealBuildings(cached);
+      setBuildingsStatus('ready');
+      return;
+    }
 
     if (buildingsAbortRef.current) {
       buildingsAbortRef.current.abort();
     }
     const ctrl = new AbortController();
     buildingsAbortRef.current = ctrl;
+    setBuildingsStatus('loading');
 
-    const boxKey = `${district.id}:${qSouth},${qWest},${qNorth},${qEast}:L${dynamicLimit}`;
-    if (!buildingsBoxCacheRef.current.has(boxKey)) {
-      setBuildingsStatus('loading');
-    }
-
-    try {
-      const boxBuildings = await fetchBoxBuildings(
-        qSouth,
-        qWest,
-        qNorth,
-        qEast,
-        dynamicLimit,
-        ctrl.signal
-      );
-      if (ctrl.signal.aborted) return;
-
-      // Render strictly only buildings inside the visible screen frame
-      const visibleBuildings = boxBuildings.filter(
-        (item) =>
-          item.centerLat >= south &&
-          item.centerLat <= north &&
-          item.centerLon >= west &&
-          item.centerLon <= east
-      );
-
-      setRealBuildings(visibleBuildings);
-      setBuildingsStatus('ready');
-      void prefetchTerrariumBounds(qSouth, qNorth, qWest, qEast, 12).then(
-        (loaded) => {
-          if (loaded > 0) scheduleTerrariumTick();
+    void fetchBuildingsInPolygon(selectedBarrio, {
+      limitPerTile: 3000,
+      signal: ctrl.signal,
+      onSource: setBuildingsSource,
+    })
+      .then(({buildings, bbox: bBox}) => {
+        if (ctrl.signal.aborted) return;
+        if (buildingsBoxCacheRef.current.size >= 30) {
+          const oldest = buildingsBoxCacheRef.current.keys().next().value;
+          if (oldest) buildingsBoxCacheRef.current.delete(oldest);
         }
-      );
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        return;
-      }
-      setRealBuildings([]);
-      setBuildingsStatus('error');
-    }
+        buildingsBoxCacheRef.current.set(barrioKey, buildings);
+        setRealBuildings(buildings);
+        setBuildingsStatus('ready');
+        void prefetchTerrariumBounds(bBox[1], bBox[3], bBox[0], bBox[2], 12).then(
+          (loaded) => {
+            if (loaded > 0) scheduleTerrariumTick();
+          }
+        );
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setRealBuildings([]);
+        setBuildingsStatus('error');
+      });
+
+    return () => {
+      ctrl.abort();
+    };
   }, [
     showPolysOverlay,
     importedBuildings.length,
+    selectedBarrio,
     district.id,
-    fetchBoxBuildings,
     scheduleTerrariumTick,
   ]);
 
-  // Trigger dynamic viewport-only building footprint loading on pan/zoom + Terrarium DEM prefetch
+  // Prefetch Terrarium DEM on pan/zoom without fetching buildings (paused until barrio is selected)
   useEffect(() => {
     const map = leafletMapRef.current;
     if (!map) return;
-
-    // Sync immediately when layer is toggled on while already zoomed in
-    if (showPolysOverlay) {
-      void fetchBuildingsForViewport();
-    } else {
-      buildingsAbortRef.current?.abort();
-      setRealBuildings((prev) => (prev.length === 0 ? prev : []));
-    }
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const onMoveEnd = () => {
@@ -2420,19 +2467,15 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
         ).then((loaded) => {
           if (loaded > 0) scheduleTerrariumTick();
         });
-        if (showPolysOverlay) {
-          void fetchBuildingsForViewport();
-        }
       }, 220);
     };
 
     map.on('moveend', onMoveEnd);
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
-      buildingsAbortRef.current?.abort();
       map.off('moveend', onMoveEnd);
     };
-  }, [showPolysOverlay, fetchBuildingsForViewport, scheduleTerrariumTick]);
+  }, [scheduleTerrariumTick]);
 
   const handleOpenBuildingsUpload = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -2730,6 +2773,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
     async (lat: number, lon: number, label: string, panIfOutside = false) => {
       const map = leafletMapRef.current;
       setSelectedPoint({lat, lon, label});
+      setBarrioSelectionActive(true);
       setProfilePopupAnchor(null);
       setClickPopupOpen(true);
 
@@ -3447,6 +3491,22 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
               <div className="ui-popover-in origin-top-left absolute left-0 top-full mt-1.5 z-[1100] w-76 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-lg shadow-slate-950/10 dark:shadow-black/40 p-3 space-y-1">
                 <div className="px-2 pb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                   Capas visibles en el mapa
+                </div>
+
+                <div
+                  onClick={() => setShowBarriosLayer((v) => !v)}
+                  className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-lg hover:bg-violet-50/70 dark:hover:bg-violet-950/30 cursor-pointer text-xs text-slate-700 dark:text-slate-200 transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-[#8b5cf6] border border-[#6d28d9] inline-block shrink-0" />
+                    Barrios y Localidades (INE 2024)
+                  </span>
+                  <ToggleSwitch
+                    checked={showBarriosLayer}
+                    onChange={setShowBarriosLayer}
+                    accent="sky"
+                    ariaLabel="Barrios y Localidades INE 2024"
+                  />
                 </div>
 
                 <div
@@ -4453,200 +4513,233 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
               className="w-full h-full cursor-crosshair"
             />
 
-            {/* Floating Click Popover anchored over the clicked coordinate */}
+            {/* Compact Click Popover strictly clamped inside map container */}
             {clickPopupOpen &&
               popupPixel &&
               (() => {
                 const wrapW = mapWrapperRef.current?.clientWidth ?? 520;
                 const wrapH = mapWrapperRef.current?.clientHeight ?? 600;
-                const xPct = Math.max(
-                  6,
-                  Math.min(94, (popupPixel.x / Math.max(1, wrapW)) * 100)
-                );
-                const yPct = Math.max(
-                  6,
-                  Math.min(94, (popupPixel.y / Math.max(1, wrapH)) * 100)
-                );
-                const showBelow = yPct < 48;
-                const alignXClass =
-                  xPct < 30
-                    ? '-translate-x-[12%]'
-                    : xPct > 70
-                      ? '-translate-x-[88%]'
-                      : '-translate-x-1/2';
+                const pad = 12;
+                const popW = Math.min(340, Math.max(250, wrapW - pad * 2));
+                const maxPopH = Math.max(180, wrapH - pad * 2);
+                const estCardH = Math.min(340, maxPopH);
 
-                const topoRiskAssessment =
-                  clickedInspection.risk.level === 'Crítico'
-                    ? 'Lámina de agua / anegamiento probable en cota baja'
-                    : clickedInspection.risk.level === 'Alto'
-                      ? 'Franja de desborde en crecida extraordinaria'
-                      : clickedInspection.risk.level === 'Moderado'
-                        ? 'Escorrentía urbana sin desborde directo'
-                        : 'Terreno seco · fuera de lámina de desborde topográfico';
+                const preferLeft =
+                  popupPixel.x > wrapW * 0.55
+                    ? popupPixel.x - popW - 14
+                    : popupPixel.x + 14;
+                const clampedLeft = Math.max(
+                  pad,
+                  Math.min(Math.max(pad, wrapW - popW - pad), preferLeft)
+                );
+
+                const preferTop =
+                  popupPixel.y > wrapH * 0.55
+                    ? popupPixel.y - estCardH - 12
+                    : popupPixel.y + 12;
+                const clampedTop = Math.max(
+                  pad,
+                  Math.min(Math.max(pad, wrapH - estCardH - pad), preferTop)
+                );
+
+                const barrioProps = selectedBarrio?.properties;
+                const barrioStats = (() => {
+                  if (!selectedBarrio || !barrioProps) return null;
+                  let totalInBarrio = 0;
+                  let atRiskInBarrio = 0;
+                  let atRiskUnitsInBarrio = 0;
+                  if (evaluatedBuildings.items.length > 0) {
+                    for (const b of evaluatedBuildings.items) {
+                      try {
+                        if (
+                          booleanPointInPolygon(
+                            [b.centerLon, b.centerLat],
+                            selectedBarrio
+                          )
+                        ) {
+                          totalInBarrio++;
+                          if (
+                            b.riskLevel === 'Crítico' ||
+                            b.riskLevel === 'Alto'
+                          ) {
+                            atRiskInBarrio++;
+                            atRiskUnitsInBarrio += b.unitsEstimated;
+                          }
+                        }
+                      } catch {
+                        // ignore invalid point/polygon check
+                      }
+                    }
+                  }
+                  return {
+                    name: barrioProps.barrio || 'Barrio sin nombre',
+                    distrito: barrioProps.distrito || district.name,
+                    claveBar: barrioProps.claveBar || '',
+                    totalInBarrio,
+                    atRiskInBarrio,
+                    atRiskUnitsInBarrio,
+                  };
+                })();
 
                 return (
                   <div
                     role="dialog"
-                    aria-label="Detalle del punto seleccionado y fuentes de datos"
-                    style={{left: `${xPct}%`, top: `${yPct}%`}}
-                    className={`absolute z-[1000] w-[300px] sm:w-[336px] max-h-[86%] overflow-y-auto bg-white/98 dark:bg-slate-900/95 backdrop-blur-xs border border-slate-300 dark:border-slate-700 shadow-xl rounded-lg p-3 text-xs ${alignXClass} ${
-                      showBelow
-                        ? 'translate-y-3'
-                        : '-translate-y-[calc(100%+12px)]'
-                    }`}
+                    aria-label="Detalle del punto seleccionado y barrio INE"
+                    style={{
+                      left: `${clampedLeft}px`,
+                      top: `${clampedTop}px`,
+                      width: `${popW}px`,
+                      maxHeight: `${maxPopH}px`,
+                    }}
+                    className="absolute z-[1000] overflow-y-auto bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/90 shadow-2xl shadow-slate-950/15 rounded-xl text-xs"
                   >
-                    <div className="flex items-start justify-between gap-2 pb-2 mb-2 border-b border-slate-200 dark:border-slate-800">
+                    <div className="sticky top-0 z-10 flex items-start justify-between gap-2 px-3 py-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
                       <div className="min-w-0">
-                        <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
-                          {selectedPoint.label}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {barrioStats ? barrioStats.name : selectedPoint.label}
+                          </span>
+                          <span
+                            className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold text-white shrink-0"
+                            style={{backgroundColor: clickedInspection.risk.color}}
+                          >
+                            IRI {clickedInspection.risk.iriScore} · {clickedInspection.risk.level}
+                          </span>
                         </div>
-                        <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                          {selectedPoint.lat.toFixed(5)},{' '}
-                          {selectedPoint.lon.toFixed(5)} ·{' '}
+                        <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                          {selectedPoint.lat.toFixed(5)}, {selectedPoint.lon.toFixed(5)} ·{' '}
                           {isGaul
                             ? clickedInspection.inDistrict
-                              ? `${district.name} (Límite INE)`
-                              : `Buffer (${clickedInspection.distFromDistrictKm.toFixed(2)} km)`
+                              ? `${district.name}`
+                              : `Buffer +${clickedInspection.distFromDistrictKm.toFixed(2)} km`
                             : `Radio ${radiusKm.toFixed(1)} km`}
                         </div>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setClickPopupOpen(false)}
-                        aria-label="Cerrar ventana emergente"
-                        className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                        onClick={() => {
+                          setClickPopupOpen(false);
+                          setBarrioSelectionActive(false);
+                        }}
+                        aria-label="Cerrar ventana emergente y deseleccionar barrio"
+                        className="p-1 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white rounded-md bg-slate-100/80 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 cursor-pointer shrink-0 transition-colors"
                       >
                         <X className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     </div>
 
-                    <div className="space-y-2 text-[11px]">
-                      <div className="border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/60">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            Altitud y Pendiente
-                          </span>
-                          <span className="font-mono font-bold text-slate-900 dark:text-white">
-                            {clickedInspection.elev.toFixed(1)} m ·{' '}
-                            {clickedInspection.slope.toFixed(1)}°
-                          </span>
+                    <div className="p-2.5 space-y-2 text-[11px]">
+                      {barrioStats && (
+                        <div className="rounded-lg border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 px-2.5 py-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-amber-900 dark:text-amber-200 truncate">
+                              Barrio INE 2024: {barrioStats.name}
+                            </span>
+                            {barrioStats.claveBar && (
+                              <span className="text-[10px] font-mono text-amber-700 dark:text-amber-300 shrink-0">
+                                #{barrioStats.claveBar}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-amber-800/90 dark:text-amber-300/90 mt-0.5">
+                            {evaluatedBuildings.items.length > 0
+                              ? `Edificaciones en este barrio (vista): ${barrioStats.totalInBarrio} · ${barrioStats.atRiskInBarrio} en riesgo Crítico/Alto (~${Math.round(
+                                  barrioStats.atRiskUnitsInBarrio *
+                                    combinedExposure.calibratedFactor
+                                ).toLocaleString('es-PY')} hab.)`
+                              : 'Acerca el mapa (zoom ≥ 14) para cruzar edificaciones en este barrio'}
+                          </div>
                         </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                          Piso altitudinal: {clickedInspection.zone.label}
-                        </div>
-                      </div>
+                      )}
 
-                      <div className="border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/60">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            Crecida y Nivel del Río
-                          </span>
-                          <span className="font-mono font-bold text-sky-700 dark:text-sky-400">
-                            {clickedInspection.risk.heightAboveRiverM >= 0
-                              ? '+'
-                              : ''}
-                            {clickedInspection.risk.heightAboveRiverM.toFixed(1)}{' '}
-                            m s/cota
-                          </span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 px-2.5 py-1.5">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            Altitud / Pendiente
+                          </div>
+                          <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
+                            {clickedInspection.elev.toFixed(1)} m · {clickedInspection.slope.toFixed(1)}°
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            {clickedInspection.zone.label}
+                          </div>
                         </div>
-                        <div className="text-[10px] text-slate-600 dark:text-slate-400 mt-0.5">
-                          {liveHydro?.dmhLevelM != null
-                            ? `Puerto ${liveHydro.dmhStation}: ${liveHydro.dmhLevelM.toFixed(2)} m (${
-                                (liveHydro.dmhVariationCm ?? 0) >= 0 ? '+' : ''
-                              }${liveHydro.dmhVariationCm ?? 0} cm · ${liveHydro.dmhAlertStatus})`
-                            : `Cota ref. local: ${riverBaselineM.toFixed(1)} m s.n.m.`}
-                        </div>
-                      </div>
 
-                      <div className="border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/60">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            Cauce Actual y Pronóstico
-                          </span>
-                          <span className="font-mono font-bold text-slate-900 dark:text-white">
+                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 px-2.5 py-1.5">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            Sobre cota río
+                          </div>
+                          <div className="font-mono font-semibold text-sky-700 dark:text-sky-400 mt-0.5">
+                            {clickedInspection.risk.heightAboveRiverM >= 0 ? '+' : ''}
+                            {clickedInspection.risk.heightAboveRiverM.toFixed(1)} m
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            {liveHydro?.dmhLevelM != null
+                              ? `${liveHydro.dmhStation}: ${liveHydro.dmhLevelM.toFixed(2)} m`
+                              : `Base ${riverBaselineM.toFixed(1)} m`}
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 px-2.5 py-1.5">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            Caudal GloFAS
+                          </div>
+                          <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
                             {liveHydro?.glofasDischargeM3s != null
                               ? `${Math.round(liveHydro.glofasDischargeM3s).toLocaleString('es-PY')} m³/s`
                               : 'Sincronizando...'}
-                          </span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            {liveHydro?.glofasForecastPeakM3s != null
+                              ? `Pico 14d: ${Math.round(liveHydro.glofasForecastPeakM3s).toLocaleString('es-PY')} m³/s`
+                              : liveHydro?.geoglowsRiverId != null
+                                ? `GEOGLOWS #${liveHydro.geoglowsRiverId}`
+                                : 'Pronóstico regional'}
+                          </div>
                         </div>
-                        {liveHydro?.glofasForecastPeakM3s != null && (
-                          <div className="text-[10px] text-slate-600 dark:text-slate-400 mt-0.5 font-mono">
-                            Pico GloFAS 14d:{' '}
-                            {Math.round(
-                              liveHydro.glofasForecastPeakM3s
-                            ).toLocaleString('es-PY')}{' '}
-                            m³/s
-                          </div>
-                        )}
-                        {liveHydro?.geoglowsRiverId != null && (
-                          <div className="text-[10px] text-teal-700 dark:text-teal-400 mt-0.5 font-mono">
-                            GEOGLOWS #{liveHydro.geoglowsRiverId}:{' '}
-                            {liveHydro.geoglowsForecastPeakAvgM3s != null
-                              ? `${liveHydro.geoglowsForecastPeakAvgM3s.toLocaleString('es-PY', {
-                                  maximumFractionDigits: 1,
-                                })} m³/s (15d)`
-                              : 'sincronizando'}
-                            {liveHydro.geoglowsAlertLevel
-                              ? ` · ${liveHydro.geoglowsAlertLevel}`
-                              : ''}
-                          </div>
-                        )}
-                      </div>
 
-                      <div className="border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/60">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            Riesgo Topográfico (SRTM + IRI)
-                          </span>
-                          <span
-                            className="font-mono font-bold"
-                            style={{color: clickedInspection.risk.color}}
-                          >
-                            IRI {clickedInspection.risk.iriScore}/100 (
-                            {clickedInspection.risk.level})
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-slate-600 dark:text-slate-400 mt-0.5">
-                          {topoRiskAssessment}
-                        </div>
-                        {useConnectedBfs && clickedInspection.bfsCell && (
-                          <div className="text-[10px] font-mono text-sky-700 dark:text-sky-400 mt-0.5">
-                            {clickedInspection.bfsCell.isIsolatedDepression
-                              ? 'BFS: Depresión aislada sin conexión superficial al cauce'
-                              : clickedInspection.bfsCell.connected
-                                ? clickedInspection.bfsCell.state === 1
-                                  ? 'BFS: Cauce fluvial conectado'
-                                  : `BFS: Conectado al río (lámina ~${clickedInspection.bfsCell.depthM.toFixed(1)} m)`
-                                : `BFS: Fuera de lámina actual (${bfsTargetWaterM.toFixed(2)} m)`}
+                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 px-2.5 py-1.5">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            Riesgo local (450 m)
                           </div>
-                        )}
-                        {isForecastLayerActive && clickedInspection.inProjectedExpansion && clickedInspection.projBfsCell && (
-                          <div className="text-[10px] font-mono font-semibold text-orange-700 dark:text-orange-400 mt-0.5">
-                            Proyección 14d: Expansión adicional (lámina ~{clickedInspection.projBfsCell.depthM.toFixed(1)} m a cota {projectedBfsTargetWaterM.toFixed(2)} m)
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/60">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            Población y Viviendas en Riesgo
-                          </span>
-                          <span className="font-mono font-bold text-slate-900 dark:text-white">
+                          <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
                             {clickedInspection.nearbyAtRiskUnits > 0
-                              ? `~${clickedInspection.estimatedPopAtRisk.toLocaleString('es-PY')} hab. (${clickedInspection.nearbyAtRiskUnits} viv.)`
-                              : '0 hab. en riesgo directo'}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                          Radio local 450 m · Factor INE{' '}
-                          {combinedExposure.calibratedFactor.toFixed(2)}{' '}
-                          hab./estructura
-                          {ineStats
-                            ? ` (Censo 2022: ${ineStats.occupancyRatePct}% ocupación)`
-                            : ''}
+                              ? `~${clickedInspection.estimatedPopAtRisk.toLocaleString('es-PY')} hab.`
+                              : '0 hab. en riesgo'}
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            {clickedInspection.nearbyAtRiskUnits > 0
+                              ? `${clickedInspection.nearbyAtRiskUnits} viv. · ${combinedExposure.calibratedFactor.toFixed(2)} h/v`
+                              : `Factor ${combinedExposure.calibratedFactor.toFixed(2)} h/v`}
+                          </div>
                         </div>
                       </div>
+
+                      {(useConnectedBfs && clickedInspection.bfsCell) ||
+                      (isForecastLayerActive &&
+                        clickedInspection.inProjectedExpansion &&
+                        clickedInspection.projBfsCell) ? (
+                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 px-2.5 py-1.5 text-[10px] font-mono space-y-0.5">
+                          {useConnectedBfs && clickedInspection.bfsCell && (
+                            <div className="text-sky-700 dark:text-sky-400">
+                              {clickedInspection.bfsCell.isIsolatedDepression
+                                ? 'BFS: Depresión aislada sin conexión al cauce'
+                                : clickedInspection.bfsCell.connected
+                                  ? clickedInspection.bfsCell.state === 1
+                                    ? 'BFS: Cauce fluvial conectado'
+                                    : `BFS: Conectado al río (lámina ~${clickedInspection.bfsCell.depthM.toFixed(1)} m)`
+                                  : `BFS: Fuera de lámina actual (${bfsTargetWaterM.toFixed(2)} m)`}
+                            </div>
+                          )}
+                          {isForecastLayerActive &&
+                            clickedInspection.inProjectedExpansion &&
+                            clickedInspection.projBfsCell && (
+                              <div className="font-semibold text-orange-700 dark:text-orange-400">
+                                Proyección 14d: +lámina ~{clickedInspection.projBfsCell.depthM.toFixed(1)} m (cota {projectedBfsTargetWaterM.toFixed(2)} m)
+                              </div>
+                            )}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -4791,24 +4884,32 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                   </span>
                   <span className="font-mono text-slate-600 dark:text-slate-300 inline-flex items-center gap-2">
                     {buildingsStatus === 'loading'
-                      ? '· Cargando viviendas del cuadro...'
-                      : buildingsStatus === 'zoom-required' && importedBuildings.length === 0
-                        ? (
+                      ? `· Cargando viviendas de ${selectedBarrio?.properties?.barrio || 'barrio'}...`
+                      : !selectedBarrio && importedBuildings.length === 0
+                        ? '· Carga en pausa · selecciona un barrio en el mapa para cargar viviendas'
+                        : (
                             <>
-                              <span>· Acerca zoom (14+) para ver viviendas en el cuadro</span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const m = leafletMapRef.current;
-                                  if (m) m.setZoom(15, {animate: true});
-                                }}
-                                className="px-2 py-0.5 text-[11px] font-sans font-semibold rounded bg-sky-700 hover:bg-sky-800 text-white cursor-pointer"
-                              >
-                                Acercar aquí
-                              </button>
+                              <span>
+                                · {evaluatedBuildings.totalCount.toLocaleString('es-PY')} edificios
+                                {selectedBarrio?.properties?.barrio
+                                  ? ` en ${selectedBarrio.properties.barrio}`
+                                  : ''}{' '}
+                                ({evaluatedBuildings.atRiskCount.toLocaleString('es-PY')} en riesgo)
+                              </span>
+                              {selectedBarrio && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBarrioSelectionActive(false);
+                                    setClickPopupOpen(false);
+                                  }}
+                                  className="px-2 py-0.5 text-[11px] font-sans font-semibold rounded bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 cursor-pointer"
+                                >
+                                  Deseleccionar
+                                </button>
+                              )}
                             </>
-                          )
-                        : `· ${evaluatedBuildings.totalCount.toLocaleString('es-PY')} edificios en cuadro (${evaluatedBuildings.atRiskCount.toLocaleString('es-PY')} en riesgo)`}
+                          )}
                   </span>
                 </>
               )}

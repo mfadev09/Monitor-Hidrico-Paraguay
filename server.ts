@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {PMTiles} from 'pmtiles';
@@ -1691,6 +1692,162 @@ async function startServer() {
       clearTimeout(gjTimer);
     }
   }
+
+  interface IneBarrioIndexed {
+    feature: {
+      type: 'Feature';
+      properties: {
+        claveBar: string;
+        claveDist: string;
+        dpto: string;
+        distrito: string;
+        barrio: string;
+        area: string;
+      };
+      geometry: {
+        type: 'Polygon' | 'MultiPolygon';
+        coordinates: unknown;
+      };
+    };
+    distritoNorm: string;
+    dptoNorm: string;
+    minLat: number;
+    maxLat: number;
+    minLon: number;
+    maxLon: number;
+  }
+
+  let ineBarriosCache: IneBarrioIndexed[] | null = null;
+
+  function loadIneBarriosCatalog(): IneBarrioIndexed[] {
+    if (ineBarriosCache) return ineBarriosCache;
+    const gzPath = path.resolve(__dirname, 'data', 'ine_barrios_2024.geojson.gz');
+    const jsonPath = path.resolve(__dirname, 'data', 'ine_barrios_2024.geojson');
+    let jsonText: string | null = null;
+    if (fs.existsSync(gzPath)) {
+      jsonText = zlib.gunzipSync(fs.readFileSync(gzPath)).toString('utf8');
+    } else if (fs.existsSync(jsonPath)) {
+      jsonText = fs.readFileSync(jsonPath, 'utf8');
+    }
+    if (!jsonText) {
+      ineBarriosCache = [];
+      return ineBarriosCache;
+    }
+
+    const raw = JSON.parse(jsonText) as {
+      features?: IneBarrioIndexed['feature'][];
+    };
+    const features = Array.isArray(raw.features) ? raw.features : [];
+    const indexed: IneBarrioIndexed[] = [];
+
+    for (const f of features) {
+      let minLat = 90;
+      let maxLat = -90;
+      let minLon = 180;
+      let maxLon = -180;
+      const scanCoords = (arr: unknown): void => {
+        if (!Array.isArray(arr)) return;
+        if (typeof arr[0] === 'number' && typeof arr[1] === 'number') {
+          const lon = arr[0];
+          const lat = arr[1];
+          if (lon < minLon) minLon = lon;
+          if (lon > maxLon) maxLon = lon;
+          if (lat < minLat) minLat = lat;
+          if (lat > maxLat) maxLat = lat;
+          return;
+        }
+        for (const child of arr) scanCoords(child);
+      };
+      scanCoords(f.geometry?.coordinates);
+      if (minLon > maxLon || minLat > maxLat) continue;
+      indexed.push({
+        feature: f,
+        distritoNorm: normalizeText(f.properties?.distrito ?? ''),
+        dptoNorm: normalizeText(f.properties?.dpto ?? ''),
+        minLat,
+        maxLat,
+        minLon,
+        maxLon,
+      });
+    }
+
+    ineBarriosCache = indexed;
+    return indexed;
+  }
+
+  app.get('/api/geo/barrios', (req, res) => {
+    try {
+      const catalog = loadIneBarriosCatalog();
+      if (catalog.length === 0) {
+        res.json({
+          source: 'INE Paraguay · Barrios y Localidades 2024 (no disponible)',
+          count: 0,
+          features: [],
+        });
+        return;
+      }
+
+      const districtRaw =
+        typeof req.query.district === 'string' ? req.query.district : '';
+      const dptoRaw = typeof req.query.dpto === 'string' ? req.query.dpto : '';
+      const west = Number(req.query.west);
+      const south = Number(req.query.south);
+      const east = Number(req.query.east);
+      const north = Number(req.query.north);
+
+      let matched: IneBarrioIndexed[] = [];
+
+      if (districtRaw.trim()) {
+        const distNorm = normalizeText(districtRaw);
+        const dptoNorm = normalizeText(dptoRaw);
+        matched = catalog.filter((item) => {
+          const distMatch =
+            item.distritoNorm === distNorm ||
+            item.distritoNorm.includes(distNorm) ||
+            distNorm.includes(item.distritoNorm);
+          if (!distMatch) return false;
+          if (
+            dptoNorm &&
+            dptoNorm !== 'todos' &&
+            dptoNorm !== 'capital' &&
+            item.dptoNorm !== 'asuncion'
+          ) {
+            return (
+              item.dptoNorm === dptoNorm ||
+              item.dptoNorm.includes(dptoNorm) ||
+              dptoNorm.includes(item.dptoNorm)
+            );
+          }
+          return true;
+        });
+      } else if (
+        Number.isFinite(west) &&
+        Number.isFinite(south) &&
+        Number.isFinite(east) &&
+        Number.isFinite(north)
+      ) {
+        matched = catalog
+          .filter(
+            (item) =>
+              item.maxLon >= west &&
+              item.minLon <= east &&
+              item.maxLat >= south &&
+              item.minLat <= north
+          )
+          .slice(0, 300);
+      }
+
+      res.json({
+        source: 'INE Paraguay · Barrios y Localidades 2024 (BARLOC)',
+        count: matched.length,
+        features: matched.map((m) => m.feature),
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Error al cargar barrios INE';
+      res.status(500).json({error: msg});
+    }
+  });
 
   app.get('/api/geo/district', async (req, res) => {
     const nameRaw = typeof req.query.name === 'string' ? req.query.name : '';

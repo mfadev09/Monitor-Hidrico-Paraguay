@@ -8,6 +8,7 @@ import type {LiveHydroSummary} from '../components/HydrologyLivePanel';
 import type {LiveMapSummary} from '../components/AsuncionTopoCanvas';
 import type {GeeScriptConfig} from './geeScriptGenerator';
 import type {IneDistrictCensusStats} from './ineCensusClient';
+import type {DistrictBarrioExposureSummary} from './barrioExposureScanner';
 import type {
   S1SarMethod,
   S2OpticalIndex,
@@ -58,6 +59,7 @@ export interface ExecutiveReportInput {
   liveMap?: LiveMapSummary;
   ineStats?: IneDistrictCensusStats | null;
   satelliteTelemetry?: SatelliteTelemetrySnapshot | null;
+  barrioBreakdown?: DistrictBarrioExposureSummary | null;
 }
 
 function slugifyFilename(name: string): string {
@@ -140,6 +142,8 @@ export function buildExecutiveReportText(input: ExecutiveReportInput): string {
     liveHydro,
     liveMap,
     ineStats,
+    satelliteTelemetry,
+    barrioBreakdown,
   } = input;
 
   const isGaul = config.aoiMode === 'fao-gaul-buffer';
@@ -373,6 +377,8 @@ export function exportExecutiveReportPdf(input: ExecutiveReportInput): void {
     liveHydro,
     liveMap,
     ineStats,
+    satelliteTelemetry,
+    barrioBreakdown,
   } = input;
 
   const doc = new jsPDF({
@@ -491,21 +497,25 @@ export function exportExecutiveReportPdf(input: ExecutiveReportInput): void {
       label: 'POBLACIÓN (INE 2022)',
       value: ineStats
         ? `${ineStats.populationTotal.toLocaleString('es-PY')} hab.`
-        : liveMap && liveMap.buildingsAtRiskCount > 0
-          ? `${liveMap.buildingsAtRiskCount.toLocaleString('es-PY')} edif.`
-          : 'OBv3 + INE',
+        : barrioBreakdown && barrioBreakdown.totalBuildings > 0
+          ? `${barrioBreakdown.atRiskBuildings.toLocaleString('es-PY')} en riesgo`
+          : liveMap && liveMap.buildingsAtRiskCount > 0
+            ? `${liveMap.buildingsAtRiskCount.toLocaleString('es-PY')} edif.`
+            : 'OBv3 + INE',
       sub:
-        liveMap && liveMap.estimatedPopAtRiskTotal > 0
-          ? `En riesgo: ~${liveMap.estimatedPopAtRiskTotal.toLocaleString('es-PY')} hab.${
-              liveMap.pctDistrictPopAtRisk !== null
-                ? ` (${liveMap.pctDistrictPopAtRisk}%)`
-                : ''
-            }`
-          : ineStats
-            ? `${ineStats.totalDwellings.toLocaleString('es-PY')} viv. · ${ineStats.personsPerTotalDwelling.toFixed(2)} h/v`
-            : district.id === 'asuncion'
-              ? `~${totalExposedHouses2026.toLocaleString('es-PY')} viv. ref.`
-              : 'Riesgo Crítico/Alto',
+        barrioBreakdown && barrioBreakdown.totalBuildings > 0
+          ? `${barrioBreakdown.totalBuildings.toLocaleString('es-PY')} edif. · ~${barrioBreakdown.estimatedPopAtRisk.toLocaleString('es-PY')} hab. en riesgo`
+          : liveMap && liveMap.estimatedPopAtRiskTotal > 0
+            ? `En riesgo: ~${liveMap.estimatedPopAtRiskTotal.toLocaleString('es-PY')} hab.${
+                liveMap.pctDistrictPopAtRisk !== null
+                  ? ` (${liveMap.pctDistrictPopAtRisk}%)`
+                  : ''
+              }`
+            : ineStats
+              ? `${ineStats.totalDwellings.toLocaleString('es-PY')} viv. · ${ineStats.personsPerTotalDwelling.toFixed(2)} h/v`
+              : district.id === 'asuncion'
+                ? `~${totalExposedHouses2026.toLocaleString('es-PY')} viv. ref.`
+                : 'Riesgo Crítico/Alto',
     },
   ];
 
@@ -651,19 +661,43 @@ export function exportExecutiveReportPdf(input: ExecutiveReportInput): void {
     drawKeyValueRow('Piso altitudinal:', liveMap.activeZoneLabel);
     drawKeyValueRow(
       'Cruce edilicio:',
-      `${liveMap.buildingsTotalCount.toLocaleString('es-PY')} huellas${
-        liveMap.dwellingStockCoveragePct !== null
-          ? ` (${liveMap.dwellingStockCoveragePct}% stock INE)`
-          : ''
-      }  |  ${liveMap.buildingsAtRiskCount.toLocaleString('es-PY')} en riesgo Crítico/Alto (~${liveMap.estimatedPopAtRiskTotal.toLocaleString('es-PY')} hab.${
-        liveMap.pctDistrictPopAtRisk !== null
-          ? ` · ${liveMap.pctDistrictPopAtRisk}% del distrito`
-          : ''
-      })`
+      barrioBreakdown && barrioBreakdown.totalBuildings > 0
+        ? `Total distrito (${barrioBreakdown.barriosAnalyzed} barrios INE): ${barrioBreakdown.totalBuildings.toLocaleString('es-PY')} huellas  |  ${barrioBreakdown.atRiskBuildings.toLocaleString('es-PY')} en riesgo Crítico/Alto (~${barrioBreakdown.estimatedPopAtRisk.toLocaleString('es-PY')} hab.)${
+            ineStats && ineStats.populationTotal > 0
+              ? ` · ${((barrioBreakdown.estimatedPopAtRisk / ineStats.populationTotal) * 100).toFixed(2)}% del distrito`
+              : ''
+          }`
+        : `${liveMap.buildingsTotalCount.toLocaleString('es-PY')} huellas${
+            liveMap.dwellingStockCoveragePct !== null
+              ? ` (${liveMap.dwellingStockCoveragePct}% stock INE)`
+              : ''
+          }  |  ${liveMap.buildingsAtRiskCount.toLocaleString('es-PY')} en riesgo Crítico/Alto (~${liveMap.estimatedPopAtRiskTotal.toLocaleString('es-PY')} hab.${
+            liveMap.pctDistrictPopAtRisk !== null
+              ? ` · ${liveMap.pctDistrictPopAtRisk}% del distrito`
+              : ''
+          })`
     );
     drawKeyValueRow('Capa edilicia activa:', liveMap.buildingsSourceLabel);
   } else {
     drawKeyValueRow('Visor activo:', 'Sin lectura puntual disponible');
+  }
+  if (satelliteTelemetry) {
+    const baseStr =
+      satelliteTelemetry.baseWaterKm2 != null
+        ? `${satelliteTelemetry.baseWaterKm2.toFixed(2)} km²`
+        : 'N/D';
+    const curStr =
+      satelliteTelemetry.curWaterKm2 != null
+        ? `${satelliteTelemetry.curWaterKm2.toFixed(2)} km²`
+        : 'N/D';
+    const expStr =
+      satelliteTelemetry.newExpansionKm2 != null
+        ? `+${satelliteTelemetry.newExpansionKm2.toFixed(2)} km²`
+        : 'N/D';
+    drawKeyValueRow(
+      'Telemetría satelital:',
+      `${satelliteTelemetry.sensorLabel} (${satelliteTelemetry.sourceLabel})  |  Base (${satelliteTelemetry.baselineDate ?? 'N/D'}): ${baseStr}  |  Actual (${satelliteTelemetry.currentDate ?? 'N/D'}): ${curStr}  |  Expansión nueva: ${expStr}`
+    );
   }
   y += 2.5;
 
@@ -733,9 +767,80 @@ export function exportExecutiveReportPdf(input: ExecutiveReportInput): void {
 
   y += 3;
 
-  // Section 5: Exposed Housing 2026
-  drawSectionHeading('5. SECTORES CON VIVIENDAS EN PELIGRO (BASE 2026)');
-  if (district.id === 'asuncion') {
+  // Section 5: Exposed Housing by INE 2024 Barrio (background scan) + Asunción ref
+  if (barrioBreakdown && barrioBreakdown.barrios.length > 0) {
+    drawSectionHeading(
+      `5. VIVIENDAS Y POBLACIÓN AFECTADA POR BARRIO (INE 2024 · ${district.name.toUpperCase()})`
+    );
+    ensureSpace(14);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.1);
+    doc.setTextColor(15, 23, 42);
+    doc.text(
+      sanitizePdfText(
+        `Total distrito (${barrioBreakdown.barriosAnalyzed} barrios): ${barrioBreakdown.totalBuildings.toLocaleString('es-PY')} edificaciones · ${barrioBreakdown.atRiskBuildings.toLocaleString('es-PY')} en riesgo Crítico/Alto · ~${barrioBreakdown.estimatedPopAtRisk.toLocaleString('es-PY')} habitantes afectados`
+      ),
+      marginX + 1,
+      y
+    );
+    y += 5;
+
+    const bCols = [74, 34, 42, 32];
+    const bHeaders = ['Barrio / Localidad INE', 'Total edif.', 'En riesgo (Crít./Alto)', 'Pob. est. afectada'];
+
+    const drawBarrioHeader = () => {
+      ensureSpace(10);
+      doc.setFillColor(248, 250, 252);
+      doc.rect(marginX, y, contentWidth, 6, 'F');
+      doc.setDrawColor(203, 213, 225);
+      doc.line(marginX, y + 6, marginX + contentWidth, y + 6);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.4);
+      doc.setTextColor(71, 85, 105);
+      let bx = marginX + 1.5;
+      bHeaders.forEach((h, i) => {
+        doc.text(sanitizePdfText(h), bx, y + 4.1);
+        bx += bCols[i];
+      });
+      y += 7.5;
+    };
+
+    drawBarrioHeader();
+    const barriosToPrint = barrioBreakdown.barrios.filter((b) => b.totalBuildings > 0);
+    barriosToPrint.forEach((b) => {
+      if (y + 5 > bottomLimit) {
+        doc.addPage();
+        y = 16;
+        drawBarrioHeader();
+      }
+      let bx = marginX + 1.5;
+      doc.setFont('helvetica', b.atRiskBuildings > 0 ? 'bold' : 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(sanitizePdfText(b.name), bx, y + 2.4, {maxWidth: bCols[0] - 3});
+      bx += bCols[0];
+
+      doc.setFont('helvetica', 'normal');
+      doc.text(b.totalBuildings.toLocaleString('es-PY'), bx, y + 2.4);
+      bx += bCols[1];
+
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(b.atRiskBuildings > 0 ? 185 : 71, b.atRiskBuildings > 0 ? 28 : 85, b.atRiskBuildings > 0 ? 28 : 105);
+      doc.text(b.atRiskBuildings.toLocaleString('es-PY'), bx, y + 2.4);
+      bx += bCols[2];
+
+      doc.setTextColor(15, 23, 42);
+      doc.text(`~${b.estimatedPopAtRisk.toLocaleString('es-PY')} hab.`, bx, y + 2.4);
+      y += 4.8;
+      doc.setDrawColor(241, 245, 249);
+      doc.line(marginX, y - 0.5, marginX + contentWidth, y - 0.5);
+    });
+    y += 3;
+  } else {
+    drawSectionHeading('5. SECTORES CON VIVIENDAS EN PELIGRO (BASE 2026)');
+  }
+
+  if (district.id === 'asuncion' && !(barrioBreakdown && barrioBreakdown.barrios.length > 0)) {
     ensureSpace(8);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.2);

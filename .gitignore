@@ -6,3 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
+INE/
+data/ine_barrios_2024.geojson

@@ -44,6 +44,7 @@ import {
   exportExecutiveReportTxt,
   exportSatelliteMetadataCsv,
 } from './utils/executiveReportExporter';
+import {scanDistrictBarrioExposure} from './utils/barrioExposureScanner';
 import type {
   S1SarMethod,
   S2OpticalIndex,
@@ -105,6 +106,7 @@ export default function App() {
   const [ineStats, setIneStats] = useState<IneDistrictCensusStats | null>(null);
   const [ineLoading, setIneLoading] = useState<boolean>(false);
   const [exportFeedback, setExportFeedback] = useState<'pdf' | 'txt' | 'csv' | null>(null);
+  const [pdfProgressLabel, setPdfProgressLabel] = useState<string | null>(null);
   const [openExportMenu, setOpenExportMenu] = useState<boolean>(false);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
@@ -325,26 +327,50 @@ export default function App() {
 
   const totalExposedHouses2026 = useMemo(
     () =>
-      EXPOSED_HOUSING_SECTORS_2026.reduce(
-        (acc, item) => acc + item.estimatedHouses,
-        0
-      ),
-    []
+      selectedDistrict.id === 'asuncion'
+        ? EXPOSED_HOUSING_SECTORS_2026.reduce(
+            (acc, item) => acc + item.estimatedHouses,
+            0
+          )
+        : 0,
+    [selectedDistrict.id]
   );
 
-  const handleExportPdf = () => {
-    exportExecutiveReportPdf({
-      config,
-      district: selectedDistrict,
-      activeDistrictName,
-      totalAreaKm2,
-      totalExposedHouses2026,
-      liveHydro: liveHydroSummary,
-      liveMap: liveMapSummary,
-      ineStats,
-    });
-    setExportFeedback('pdf');
-    setTimeout(() => setExportFeedback(null), 2200);
+  const handleExportPdf = async () => {
+    if (pdfProgressLabel) return;
+    setPdfProgressLabel('Preparando PDF...');
+    try {
+      let barrioBreakdown = null;
+      try {
+        barrioBreakdown = await scanDistrictBarrioExposure({
+          district: selectedDistrict,
+          riverBaselineM: config.riverBaselineM,
+          ineStats,
+          onProgress: (done, total) => {
+            setPdfProgressLabel(`PDF ${done}/${total}`);
+          },
+        });
+      } catch {
+        barrioBreakdown = null;
+      }
+
+      exportExecutiveReportPdf({
+        config,
+        district: selectedDistrict,
+        activeDistrictName,
+        totalAreaKm2,
+        totalExposedHouses2026,
+        liveHydro: liveHydroSummary,
+        liveMap: liveMapSummary,
+        ineStats,
+        satelliteTelemetry,
+        barrioBreakdown,
+      });
+      setExportFeedback('pdf');
+      setTimeout(() => setExportFeedback(null), 2200);
+    } finally {
+      setPdfProgressLabel(null);
+    }
   };
 
   const handleExportTxt = () => {
@@ -592,10 +618,16 @@ export default function App() {
               <button
                 type="button"
                 aria-expanded={openExportMenu}
+                disabled={Boolean(pdfProgressLabel)}
                 onClick={() => setOpenExportMenu((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 dark:bg-sky-700 hover:bg-slate-800 dark:hover:bg-sky-600 rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 dark:bg-sky-700 hover:bg-slate-800 dark:hover:bg-sky-600 disabled:opacity-75 rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
               >
-                {exportFeedback ? (
+                {pdfProgressLabel ? (
+                  <>
+                    <span className="w-3 h-3 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                    <span className="font-mono">{pdfProgressLabel}</span>
+                  </>
+                ) : exportFeedback ? (
                   <>
                     <Check className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>
@@ -624,8 +656,9 @@ export default function App() {
                 <div className="ui-popover-in origin-top-right absolute right-0 mt-1.5 w-60 z-50 rounded-xl border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-lg shadow-slate-950/10 dark:shadow-black/40 p-1.5 space-y-0.5 text-xs">
                   <button
                     type="button"
+                    disabled={Boolean(pdfProgressLabel)}
                     onClick={() => {
-                      handleExportPdf();
+                      void handleExportPdf();
                       setOpenExportMenu(false);
                     }}
                     className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-md text-left text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
