@@ -1066,7 +1066,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
               onClick={() => fitMapToShelters(filteredShelters)}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-white/[0.06] hover:bg-black/[0.04] dark:hover:bg-white/[0.11] border border-black/[0.09] dark:border-white/[0.11] rounded-full cursor-pointer whitespace-nowrap"
             >
-              <Crosshair className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+              <Crosshair className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
               Centrar
             </button>
             <button
@@ -1106,7 +1106,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                     aria-label="Centrar puntos"
                     className="apple-map-control h-10 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold active:scale-95 cursor-pointer"
                   >
-                    <Crosshair className="w-4 h-4 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+                    <Crosshair className="w-4 h-4 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
                     <span className="hidden sm:inline">Centrar</span>
                   </button>
                   <button
@@ -1301,7 +1301,7 @@ export const RefugiosPanel: React.FC<RefugiosPanelProps> = ({
                   allKeys.length > 0 && allKeys.every((k) => expandedGroups.has(k));
                 setExpandedGroups(allOpen ? new Set() : new Set(allKeys));
               }}
-              className="font-semibold text-[#0071e3] dark:text-[#2997ff] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
+              className="font-semibold text-[#33658A] dark:text-[#55DDE0] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
             >
               {groupedSections.every((g) => expandedGroups.has(g.key))
                 ? 'Contraer todo'

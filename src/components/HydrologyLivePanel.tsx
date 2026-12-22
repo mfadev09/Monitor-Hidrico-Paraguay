@@ -600,7 +600,7 @@ export const HydrologyLivePanel: React.FC<HydrologyLivePanelProps> = ({
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa]/90 dark:bg-[#171922]/70">
         <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-          <Waves className="w-4 h-4 text-[#0071e3] dark:text-[#2997ff] shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+          <Waves className="w-4 h-4 text-[#33658A] dark:text-[#55DDE0] shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
           <div className="min-w-0">
             <h2 className="text-[13.5px] sm:text-sm font-semibold tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-snug">
               {simplified ? 'Estado del río' : 'Hidrología en Tiempo Real'}

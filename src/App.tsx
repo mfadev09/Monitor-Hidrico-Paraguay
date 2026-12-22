@@ -15,11 +15,13 @@ import {
   LayoutGrid,
   Map as MapIcon,
   MapPin,
+  Megaphone,
   Menu,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   RotateCcw,
+  RouteOff,
   SlidersHorizontal,
   Sun,
   Waves,
@@ -30,9 +32,14 @@ import {GeeCodeViewer} from './components/GeeCodeViewer';
 import {HydrologyLivePanel, LiveHydroSummary} from './components/HydrologyLivePanel';
 import {RainfallCrossingsPanel} from './components/RainfallCrossingsPanel';
 import {RefugiosPanel} from './components/RefugiosPanel';
+import {CorteInvisiblePanel} from './components/CorteInvisiblePanel';
+import {BoletinComunitarioPanel} from './components/BoletinComunitarioPanel';
 import {SimplifiedView, type SimpleTabTarget} from './components/SimplifiedView';
+import type {IsolationSummarySnapshot} from './utils/isolationSimulator';
 import {CustomSelect} from './components/CustomSelect';
 import {ToggleSwitch} from './components/ToggleSwitch';
+import {PWAInstallButton} from './components/PWAInstallButton';
+import {OfflineIndicator} from './components/OfflineIndicator';
 import {
   type ShelterBaselineMode,
   type ShelterRecord,
@@ -81,7 +88,9 @@ type WorkspaceTab =
   | 'hidrologia'
   | 'lluvia-cauces'
   | 'refugios'
+  | 'aislamiento'
   | 'viviendas'
+  | 'boletin'
   | 'gee';
 
 const SHELTERS_STORAGE_KEY = 'monitor_hidrico_shelters_v2';
@@ -108,6 +117,8 @@ export default function App() {
   const [deptFilter, setDeptFilter] = useState<string>('Todos');
   const [liveHydroSummary, setLiveHydroSummary] = useState<LiveHydroSummary>({});
   const [liveMapSummary, setLiveMapSummary] = useState<LiveMapSummary | undefined>(undefined);
+  const [isolationSummary, setIsolationSummary] =
+    useState<IsolationSummarySnapshot | null>(null);
   const [ineStats, setIneStats] = useState<IneDistrictCensusStats | null>(null);
   const [ineLoading, setIneLoading] = useState<boolean>(false);
   const [exportFeedback, setExportFeedback] = useState<'pdf' | 'txt' | 'csv' | null>(null);
@@ -524,7 +535,9 @@ export default function App() {
     hidrologia: {label: 'Hidrología en Vivo', group: 'Monitoreo'},
     'lluvia-cauces': {label: 'Cruces y Lluvia DMH', group: 'Monitoreo'},
     refugios: {label: 'Refugios y Albergues', group: 'Impacto y Gestión'},
+    aislamiento: {label: 'Corte Invisible', group: 'Impacto y Gestión'},
     viviendas: {label: 'Viviendas y Relieve', group: 'Impacto y Gestión'},
+    boletin: {label: 'Boletín WhatsApp / Radio', group: 'Herramientas'},
     gee: {label: 'Código Earth Engine', group: 'Herramientas'},
   };
 
@@ -554,12 +567,16 @@ export default function App() {
           icon: Building2,
           count: shelters.length > 0 ? shelters.length : undefined,
         },
+        {id: 'aislamiento', label: 'Corte Invisible', icon: RouteOff},
         {id: 'viviendas', label: 'Viviendas y Relieve', icon: Home},
       ],
     },
     {
       title: 'Herramientas',
-      items: [{id: 'gee', label: 'Código Earth Engine', icon: Code2}],
+      items: [
+        {id: 'boletin', label: 'Boletín WhatsApp / Radio', icon: Megaphone},
+        {id: 'gee', label: 'Código Earth Engine', icon: Code2},
+      ],
     },
   ];
 
@@ -658,7 +675,11 @@ export default function App() {
                         ? 'Río'
                         : simpleTab === 'lluvia-cauces'
                           ? 'Lluvias y cruces'
-                          : 'Refugios'}
+                          : simpleTab === 'aislamiento'
+                            ? 'Aisladas'
+                            : simpleTab === 'boletin'
+                              ? 'Boletín'
+                              : 'Refugios'}
                 </span>
                 <span className="opacity-40" aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums text-[#515154] dark:text-[#d4d4d8]">
@@ -716,6 +737,8 @@ export default function App() {
               </button>
             </div>
 
+            <PWAInstallButton compact />
+
             <div ref={exportMenuRef} className="relative">
               <button
                 type="button"
@@ -723,7 +746,7 @@ export default function App() {
                 aria-label="Exportar informe"
                 disabled={Boolean(pdfProgressLabel)}
                 onClick={() => setOpenExportMenu((v) => !v)}
-                className="inline-flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-8 sm:px-3.5 text-xs font-semibold text-white bg-[#0071e3] hover:bg-[#0077ed] dark:bg-[#0a84ff] dark:hover:bg-[#2997ff] disabled:opacity-75 rounded-full shadow-[0_1px_2px_rgba(0,113,227,0.3)] active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3]/50"
+                className="inline-flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-8 sm:px-3.5 text-xs font-semibold text-white bg-[#33658A] hover:bg-[#2F4858] dark:bg-[#33658A] dark:hover:bg-[#2F4858] disabled:opacity-75 rounded-full shadow-[0_1px_2px_rgba(51,101,138,0.3)] active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33658A]/50"
               >
                 {pdfProgressLabel ? (
                   <>
@@ -769,8 +792,8 @@ export default function App() {
                     }}
                     className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl text-left text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.045] dark:hover:bg-white/[0.08] active:scale-[0.99] transition-all cursor-pointer"
                   >
-                    <span className="w-8 h-8 rounded-xl bg-[#0071e3]/10 dark:bg-[#0a84ff]/20 flex items-center justify-center shrink-0">
-                      <FileDown className="w-4 h-4 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+                    <span className="w-8 h-8 rounded-xl bg-[#33658A]/10 dark:bg-[#33658A]/20 flex items-center justify-center shrink-0">
+                      <FileDown className="w-4 h-4 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
                     </span>
                     <div className="min-w-0">
                       <div className="font-semibold text-[12.5px]">Resumen ejecutivo (.PDF)</div>
@@ -824,7 +847,7 @@ export default function App() {
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
               aria-label={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
               title={theme === 'dark' ? 'Modo claro' : 'Modo oscuro'}
-              className="inline-flex items-center justify-center w-9 h-9 sm:w-8 sm:h-8 text-[#515154] dark:text-[#d4d4d8] bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] rounded-full active:scale-95 transition-all shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3]/50"
+              className="inline-flex items-center justify-center w-9 h-9 sm:w-8 sm:h-8 text-[#515154] dark:text-[#d4d4d8] bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] rounded-full active:scale-95 transition-all shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33658A]/50"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4 text-[#ffd60a]" aria-hidden="true" />
@@ -912,6 +935,9 @@ export default function App() {
                 Técnica
               </button>
             </div>
+            <div className="pt-2">
+              <PWAInstallButton />
+            </div>
           </div>
 
           {viewMode === 'simplified' && (
@@ -933,7 +959,7 @@ export default function App() {
                   }}
                   leadingIcon={
                     <MapPin
-                      className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]"
+                      className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0]"
                       aria-hidden="true"
                     />
                   }
@@ -948,6 +974,42 @@ export default function App() {
                 <p className="text-[11px] leading-relaxed text-[#6e6e73] dark:text-[#a1a1aa] pt-1">
                   Usá la barra inferior para moverte entre Resumen, Mapa, Río, Lluvias y Refugios. Cambiá a <strong className="text-[#1d1d1f] dark:text-white">Técnica</strong> para ver capas satelitales y datos avanzados.
                 </p>
+              </div>
+
+              <div className="rounded-2xl border border-black/[0.065] dark:border-white/[0.08] bg-white dark:bg-[#171922] p-2.5 space-y-1">
+                <div className="px-2 pb-1 text-[11px] font-semibold text-[#6e6e73] dark:text-[#a1a1aa]">
+                  Herramientas comunitarias
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    openSimpleTab('aislamiento');
+                    setMobileNavOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-colors cursor-pointer ${
+                    simpleTab === 'aislamiento'
+                      ? 'bg-[#33658A]/12 text-[#33658A] dark:text-[#55DDE0]'
+                      : 'text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <RouteOff className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  <span>Corte Invisible</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    openSimpleTab('boletin');
+                    setMobileNavOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-colors cursor-pointer ${
+                    simpleTab === 'boletin'
+                      ? 'bg-[#33658A]/12 text-[#33658A] dark:text-[#55DDE0]'
+                      : 'text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <Megaphone className="w-4 h-4 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
+                  <span>Boletín WhatsApp / Radio</span>
+                </button>
               </div>
             </div>
           )}
@@ -969,7 +1031,7 @@ export default function App() {
                       onClick={() => openWorkspaceTab(item.id)}
                       className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 lg:py-2 rounded-xl text-[13.5px] lg:text-[13px] transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-[0.985] ${
                         isActive
-                          ? 'bg-[#0071e3]/12 dark:bg-[#0a84ff]/20 text-[#0071e3] dark:text-[#409cff] font-semibold'
+                          ? 'bg-[#33658A]/12 dark:bg-[#33658A]/20 text-[#33658A] dark:text-[#55DDE0] font-semibold'
                           : 'text-[#1d1d1f]/85 dark:text-[#e5e5ea] font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.06] hover:text-[#1d1d1f] dark:hover:text-white'
                       }`}
                     >
@@ -977,7 +1039,7 @@ export default function App() {
                         <Icon
                           className={`w-4 h-4 shrink-0 ${
                             isActive
-                              ? 'text-[#0071e3] dark:text-[#409cff]'
+                              ? 'text-[#33658A] dark:text-[#55DDE0]'
                               : 'text-[#6e6e73] dark:text-[#8e8e93]'
                           }`}
                           aria-hidden="true"
@@ -988,7 +1050,7 @@ export default function App() {
                         <span
                           className={`text-[11px] font-mono tabular-nums shrink-0 ${
                             isActive
-                              ? 'text-[#0071e3] dark:text-[#409cff] font-semibold'
+                              ? 'text-[#33658A] dark:text-[#55DDE0] font-semibold'
                               : 'text-[#6e6e73] dark:text-[#8e8e93]'
                           }`}
                         >
@@ -1014,7 +1076,7 @@ export default function App() {
                   setDeptFilter('Todos');
                   setConfig(DEFAULT_GEE_CONFIG);
                 }}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0071e3] dark:text-[#2997ff] hover:opacity-80 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#33658A] dark:text-[#55DDE0] hover:opacity-80 cursor-pointer whitespace-nowrap"
               >
                 <RotateCcw className="w-3 h-3" aria-hidden="true" />
                 Restablecer
@@ -1612,7 +1674,7 @@ export default function App() {
           {/* Main Workspace Canvas */}
           <main
             id="workspace-main"
-            className="flex-1 min-w-0 px-3 sm:px-6 py-3 sm:py-5 space-y-3.5 sm:space-y-5"
+            className="flex-1 min-w-0 px-3 sm:px-6 pt-3 sm:pt-5 pb-24 lg:pb-6 space-y-3.5 sm:space-y-5"
           >
             {viewMode === 'simplified' && (
               <div
@@ -1632,6 +1694,8 @@ export default function App() {
                       {id: 'hidrologia' as const, label: 'Río', icon: Activity},
                       {id: 'lluvia-cauces' as const, label: 'Lluvias', icon: CloudRain},
                       {id: 'refugios' as const, label: 'Refugios', icon: Building2},
+                      {id: 'aislamiento' as const, label: 'Aisladas', icon: RouteOff},
+                      {id: 'boletin' as const, label: 'Boletín', icon: Megaphone},
                     ] as const
                   ).map((item) => {
                     const Icon = item.icon;
@@ -1664,7 +1728,7 @@ export default function App() {
                       align="right"
                       leadingIcon={
                         <MapPin
-                          className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]"
+                          className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0]"
                           aria-hidden="true"
                         />
                       }
@@ -1750,7 +1814,7 @@ export default function App() {
               {/* Compact inline live hydrology strip */}
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] shrink-0">
                 <span className="inline-flex items-center gap-1.5 text-[#1d1d1f] dark:text-[#e5e5ea] font-mono tabular-nums">
-                  <Waves className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff] shrink-0" aria-hidden="true" />
+                  <Waves className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0] shrink-0" aria-hidden="true" />
                   {liveHydroSummary.dmhStation ? (
                     `${liveHydroSummary.dmhStation} ${
                       liveHydroSummary.dmhLevelM != null
@@ -1783,7 +1847,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('hidrologia')}
-                    className="font-sans text-[12px] font-semibold text-[#0071e3] dark:text-[#2997ff] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
+                    className="font-sans text-[12px] font-semibold text-[#33658A] dark:text-[#55DDE0] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
                   >
                     Ver series →
                   </button>
@@ -1865,6 +1929,63 @@ export default function App() {
                   (viewMode === 'simplified' && simpleTab === 'refugios')
                 }
                 simplified={viewMode === 'simplified'}
+              />
+            </div>
+
+            {/* Tab 5: Corte Invisible (Isolated Dry-Land Pockets Simulator) */}
+            <div
+              className={
+                (viewMode === 'technical' && activeTab === 'aislamiento') ||
+                (viewMode === 'simplified' && simpleTab === 'aislamiento')
+                  ? 'block'
+                  : 'hidden'
+              }
+            >
+              <CorteInvisiblePanel
+                district={selectedDistrict}
+                riverBaselineM={config.riverBaselineM}
+                liveHydro={liveHydroSummary}
+                ineStats={ineStats}
+                shelters={evaluatedSheltersForMap}
+                isVisible={
+                  (viewMode === 'technical' && activeTab === 'aislamiento') ||
+                  (viewMode === 'simplified' && simpleTab === 'aislamiento')
+                }
+                simplified={viewMode === 'simplified'}
+                onSummaryChange={setIsolationSummary}
+                onOpenBulletin={() => {
+                  if (viewMode === 'simplified') openSimpleTab('boletin');
+                  else setActiveTab('boletin');
+                }}
+              />
+            </div>
+
+            {/* Tab 6: Boletín Comunitario para WhatsApp y Radio (solo castellano) */}
+            <div
+              className={
+                (viewMode === 'technical' && activeTab === 'boletin') ||
+                (viewMode === 'simplified' && simpleTab === 'boletin')
+                  ? 'block'
+                  : 'hidden'
+              }
+            >
+              <BoletinComunitarioPanel
+                district={selectedDistrict}
+                riverBaselineM={config.riverBaselineM}
+                liveHydro={liveHydroSummary}
+                liveMap={liveMapSummary}
+                personsPerDwelling={ineStats?.personsPerTotalDwelling}
+                shelters={evaluatedSheltersForMap}
+                isolationSummary={isolationSummary}
+                isVisible={
+                  (viewMode === 'technical' && activeTab === 'boletin') ||
+                  (viewMode === 'simplified' && simpleTab === 'boletin')
+                }
+                simplified={viewMode === 'simplified'}
+                onOpenIsolation={() => {
+                  if (viewMode === 'simplified') openSimpleTab('aislamiento');
+                  else setActiveTab('aislamiento');
+                }}
               />
             </div>
 
@@ -2769,8 +2890,8 @@ export default function App() {
                 {id: 'resumen' as const, label: 'Resumen', icon: LayoutGrid},
                 {id: 'mapa' as const, label: 'Mapa', icon: MapIcon},
                 {id: 'hidrologia' as const, label: 'Río', icon: Activity},
-                {id: 'lluvia-cauces' as const, label: 'Lluvias', icon: CloudRain},
                 {id: 'refugios' as const, label: 'Refugios', icon: Building2},
+                {id: 'boletin' as const, label: 'Boletín', icon: Megaphone},
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -2782,7 +2903,7 @@ export default function App() {
                   onClick={() => openSimpleTab(item.id)}
                   className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] active:scale-95 transition-all cursor-pointer ${
                     active
-                      ? 'text-[#0071e3] dark:text-[#2997ff]'
+                      ? 'text-[#33658A] dark:text-[#55DDE0]'
                       : 'text-[#6e6e73] dark:text-[#8e8e93]'
                   }`}
                 >
@@ -2817,7 +2938,7 @@ export default function App() {
                 onClick={() => openWorkspaceTab(item.id)}
                 className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] active:scale-95 transition-all cursor-pointer ${
                   active
-                    ? 'text-[#0071e3] dark:text-[#2997ff]'
+                    ? 'text-[#33658A] dark:text-[#55DDE0]'
                     : 'text-[#6e6e73] dark:text-[#8e8e93]'
                 }`}
               >
@@ -2837,7 +2958,7 @@ export default function App() {
             onClick={() => setMobileNavOpen(true)}
             className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] active:scale-95 transition-all cursor-pointer ${
               mobileNavOpen || activeTab === 'viviendas' || activeTab === 'gee'
-                ? 'text-[#0071e3] dark:text-[#2997ff]'
+                ? 'text-[#33658A] dark:text-[#55DDE0]'
                 : 'text-[#6e6e73] dark:text-[#8e8e93]'
             }`}
           >
@@ -2853,6 +2974,7 @@ export default function App() {
         </div>
         )}
       </nav>
+      <OfflineIndicator />
     </div>
   );
 }

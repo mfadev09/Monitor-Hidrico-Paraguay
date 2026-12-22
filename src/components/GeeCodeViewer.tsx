@@ -157,7 +157,7 @@ export const GeeCodeViewer: React.FC<GeeCodeViewerProps> = ({
           <button
             type="button"
             onClick={handleCopy}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 h-9 sm:h-8 px-3.5 text-xs font-semibold text-white bg-[#0071e3] hover:bg-[#0077ed] dark:bg-[#0a84ff] dark:hover:bg-[#2997ff] rounded-full shadow-[0_1px_2px_rgba(0,113,227,0.3)] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 h-9 sm:h-8 px-3.5 text-xs font-semibold text-white bg-[#33658A] hover:bg-[#2F4858] dark:bg-[#33658A] dark:hover:bg-[#2F4858] rounded-full shadow-[0_1px_2px_rgba(51,101,138,0.3)] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             {copied ? (
               <>

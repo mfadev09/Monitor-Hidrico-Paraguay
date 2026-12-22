@@ -2231,7 +2231,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
       marker.bindPopup(`
         <div class="map-popup-root" style="min-width: 176px;">
           <div class="map-popup-title">${pt.label.replace(/</g, '&lt;')}</div>
-          <div class="map-popup-badge" style="background: ${isFlood ? '#0071e3' : '#6e6e73'};">
+          <div class="map-popup-badge" style="background: ${isFlood ? '#F26419' : '#6e6e73'};">
             Campo · ${isFlood ? 'Inundado' : 'Seco'}
           </div>
           <div class="map-popup-meta" style="font-family: var(--font-mono); font-size: 11px;">
@@ -3602,7 +3602,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                   : 'bg-white dark:bg-white/[0.07] border-black/[0.09] dark:border-white/[0.11] text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.03] dark:hover:bg-white/[0.12]'
               }`}
             >
-              <Layers className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+              <Layers className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
               <span>Base: {basemapShortLabel}</span>
               <span className="opacity-60 font-mono tabular-nums">
                 {Math.round(overlayOpacity * 100)}%
@@ -3641,7 +3641,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                           onClick={() => setBasemap(id)}
                           className={`w-full flex items-center justify-between px-3 py-2 sm:py-1.5 rounded-xl text-[12.5px] sm:text-xs font-medium transition-colors cursor-pointer ${
                             active
-                              ? 'bg-[#0071e3]/12 dark:bg-[#0a84ff]/20 text-[#0071e3] dark:text-[#409cff] font-semibold'
+                              ? 'bg-[#33658A]/12 dark:bg-[#33658A]/20 text-[#33658A] dark:text-[#55DDE0] font-semibold'
                               : 'text-[#1d1d1f] dark:text-[#e5e5ea] hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
                           }`}
                         >
@@ -3673,7 +3673,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                     step="0.05"
                     value={overlayOpacity}
                     onChange={(e) => setOverlayOpacity(parseFloat(e.target.value))}
-                    className="w-full accent-[#0071e3] cursor-pointer"
+                    className="w-full accent-[#33658A] cursor-pointer"
                   />
                   <p className="text-[10.5px] leading-snug text-[#6e6e73] dark:text-[#a1a1aa]">
                     Solo ajusta el relieve SRTM; conectividad hidráulica, HAND y proyección mantienen su intensidad.
@@ -3968,8 +3968,8 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                 }
                 className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-medium transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap ${
                   openMapMenu === 'satellite'
-                    ? 'bg-[#0071e3] text-white border-[#0071e3] shadow-sm'
-                    : 'bg-[#0071e3]/10 dark:bg-[#0a84ff]/15 border-[#0071e3]/25 dark:border-[#0a84ff]/30 text-[#0071e3] dark:text-[#409cff] hover:bg-[#0071e3]/15 dark:hover:bg-[#0a84ff]/25'
+                    ? 'bg-[#33658A] text-white border-[#33658A] shadow-sm'
+                    : 'bg-[#33658A]/10 dark:bg-[#33658A]/15 border-[#33658A]/25 dark:border-[#55DDE0]/30 text-[#33658A] dark:text-[#55DDE0] hover:bg-[#33658A]/15 dark:hover:bg-[#33658A]/25'
                 }`}
               >
                 <Droplets className="w-3.5 h-3.5" aria-hidden="true" />
@@ -4479,7 +4479,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
             onClick={fitMapToAoi}
             className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium bg-white dark:bg-white/[0.07] hover:bg-black/[0.04] dark:hover:bg-white/[0.12] text-[#1d1d1f] dark:text-[#f5f5f7] rounded-full border border-black/[0.09] dark:border-white/[0.11] active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap"
           >
-            <LocateFixed className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+            <LocateFixed className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
             <span>Encuadrar</span>
           </button>
           <button
@@ -4573,7 +4573,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                 <div className="text-[11px] font-medium text-[#6e6e73] dark:text-[#a1a1aa]">
                   Agua en {district.name}
                 </div>
-                <div className="text-lg sm:text-xl font-bold tracking-tight tabular-nums text-[#0071e3] dark:text-[#2997ff] mt-0.5">
+                <div className="text-lg sm:text-xl font-bold tracking-tight tabular-nums text-[#33658A] dark:text-[#55DDE0] mt-0.5">
                   {mainDistrictKm2.toFixed(1)} km²
                 </div>
                 <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1aa] truncate">
@@ -4834,7 +4834,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                     aria-label="Encuadrar área de estudio"
                     className="apple-map-control h-10 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold active:scale-95 cursor-pointer"
                   >
-                    <LocateFixed className="w-4 h-4 text-[#0071e3] dark:text-[#2997ff]" aria-hidden="true" />
+                    <LocateFixed className="w-4 h-4 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
                     <span className="hidden sm:inline">Encuadrar</span>
                   </button>
                   <button
@@ -5026,7 +5026,7 @@ export const AsuncionTopoCanvas: React.FC<AsuncionTopoCanvasProps> = ({
                           <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1aa]">
                             Sobre cota río
                           </div>
-                          <div className="font-mono font-semibold tabular-nums text-[#0071e3] dark:text-[#2997ff] mt-0.5">
+                          <div className="font-mono font-semibold tabular-nums text-[#33658A] dark:text-[#55DDE0] mt-0.5">
                             {clickedInspection.risk.heightAboveRiverM >= 0 ? '+' : ''}
                             {clickedInspection.risk.heightAboveRiverM.toFixed(1)} m
                           </div>

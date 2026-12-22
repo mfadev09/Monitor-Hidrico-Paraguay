@@ -18,8 +18,11 @@ import {
   MapPin,
   Maximize2,
   Minimize2,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
+  Shield,
   SlidersHorizontal,
   Waves,
   X,
@@ -37,6 +40,25 @@ import {
   prefetchTerrariumBounds,
   sampleCachedTerrariumElevation,
 } from '../utils/terrariumElevation';
+import {
+  buildDemZoneMask,
+  hydrateDemSpatialGrid,
+  runHydraulicFloodBfs,
+} from '../utils/hydraulicFloodBfs';
+import {
+  COASTAL_DEFENSES,
+  buildRiverSlopeTargetFn,
+  rasterizeCoastalDefensesToGrid,
+} from '../data/nationalHydroCalibration';
+import {
+  RiverAdvanceOverlayLayer,
+  type RiverAdvanceSimulationResult,
+  type SimWaterwayInput,
+  extractRiverSeedCoords,
+  resolveBaseRiverLevelM,
+  runRiverAdvanceSimulation,
+  sampleRiverAdvanceAtLatLon,
+} from '../utils/riverAdvanceSim';
 import type {LiveHydroSummary} from './HydrologyLivePanel';
 
 export type WaterwayCategory = 'rio' | 'arroyo' | 'riachuelo';
@@ -320,6 +342,16 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
   const [simPanelExpanded, setSimPanelExpanded] = useState<boolean>(true);
   const [showFloodFlowLayer, setShowFloodFlowLayer] = useState<boolean>(false);
   const [showInundationLayer, setShowInundationLayer] = useState<boolean>(true);
+  const [showTopoFloodMask, setShowTopoFloodMask] = useState<boolean>(true);
+  const [includeTributaryOverflow, setIncludeTributaryOverflow] =
+    useState<boolean>(true);
+  const [respectCoastalDefenses, setRespectCoastalDefenses] =
+    useState<boolean>(true);
+  const [showIsolatedDepressions, setShowIsolatedDepressions] =
+    useState<boolean>(false);
+  const [simProgressPct, setSimProgressPct] = useState<number>(100);
+  const [isPlayingAdvance, setIsPlayingAdvance] = useState<boolean>(false);
+  const [demPrefetching, setDemPrefetching] = useState<boolean>(false);
   const [showFlowAnimation, setShowFlowAnimation] = useState<boolean>(true);
   const [showLayerPopover, setShowLayerPopover] = useState<boolean>(false);
   const [selectedCrossingId, setSelectedCrossingId] = useState<string | null>(null);
@@ -382,6 +414,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
   }, [isMapFullscreen]);
   const baseTileRef = useRef<L.TileLayer | null>(null);
   const boundaryLayerRef = useRef<L.LayerGroup | null>(null);
+  const riverAdvanceLayerRef = useRef<RiverAdvanceOverlayLayer | null>(null);
   const floodLayerRef = useRef<L.LayerGroup | null>(null);
   const flowLayerRef = useRef<L.LayerGroup | null>(null);
   const waterwayLayerRef = useRef<L.LayerGroup | null>(null);
@@ -487,12 +520,18 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
     const qWest = west - pad;
     const qEast = east + pad;
 
-    // Prefetch real Terrarium elevation tiles centered on the main city first so urban crossings get exact DEM
+    // Prefetch real Terrarium zoom-12 DEM tiles covering the district + river reach (clamped for speed)
+    const maxDemHalfSpan = 0.16;
+    const demSouth = Math.max(district.lat - maxDemHalfSpan, qSouth - 0.015);
+    const demNorth = Math.min(district.lat + maxDemHalfSpan, qNorth + 0.015);
+    const demWest = Math.max(district.lon - maxDemHalfSpan, qWest - 0.015);
+    const demEast = Math.min(district.lon + maxDemHalfSpan, qEast + 0.015);
+    setDemPrefetching(true);
     prefetchTerrariumBounds(
-      district.lat - 0.14,
-      district.lat + 0.14,
-      district.lon - 0.14,
-      district.lon + 0.14,
+      Math.min(demSouth, district.lat - 0.08),
+      Math.max(demNorth, district.lat + 0.08),
+      Math.min(demWest, district.lon - 0.08),
+      Math.max(demEast, district.lon + 0.08),
       12
     )
       .then(() => {
@@ -500,7 +539,12 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
           setTerrariumVersion((v) => v + 1);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (gen === wwGenRef.current && !controller.signal.aborted) {
+          setDemPrefetching(false);
+        }
+      });
 
     try {
       const wwResp = await fetch(
@@ -1292,6 +1336,212 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
     [districtCrossings]
   );
 
+  // Stop playback when tab hides, flood layer closes, or district switches
+  useEffect(() => {
+    if (!isVisible || !showFloodFlowLayer || !showTopoFloodMask) {
+      setIsPlayingAdvance(false);
+    }
+  }, [isVisible, showFloodFlowLayer, showTopoFloodMask]);
+
+  useEffect(() => {
+    setIsPlayingAdvance(false);
+    setSimProgressPct(100);
+  }, [district.id]);
+
+  // Smooth river advance timeline playback (steps synchronously via cached DEM tiles)
+  useEffect(() => {
+    if (!isPlayingAdvance) return;
+    const timer = window.setInterval(() => {
+      setSimProgressPct((prev) => {
+        if (prev >= 100) {
+          setIsPlayingAdvance(false);
+          return 100;
+        }
+        return Math.min(100, prev + 10);
+      });
+    }, 520);
+    return () => window.clearInterval(timer);
+  }, [isPlayingAdvance]);
+
+  // District coastal defenses matching Mapa y Riesgo (real OSM axes)
+  const districtDefenses = useMemo(
+    () => COASTAL_DEFENSES.filter((d) => d.districtIds.includes(district.id)),
+    [district.id]
+  );
+
+  // Compute padded bbox + fast zone mask matching Mapa y Riesgo topographic BFS engine
+  const simBbox = useMemo<[number, number, number, number]>(() => {
+    let south = 90;
+    let north = -90;
+    let west = 180;
+    let east = -180;
+
+    if (districtFeature) {
+      const coords =
+        districtFeature.geometry.type === 'Polygon'
+          ? districtFeature.geometry.coordinates.flat()
+          : districtFeature.geometry.coordinates.flat(2);
+      for (const pt of coords) {
+        const [lon, lat] = pt;
+        if (lat < south) south = lat;
+        if (lat > north) north = lat;
+        if (lon < west) west = lon;
+        if (lon > east) east = lon;
+      }
+    } else {
+      for (const pt of fallbackBoundary) {
+        if (pt.lat < south) south = pt.lat;
+        if (pt.lat > north) north = pt.lat;
+        if (pt.lon < west) west = pt.lon;
+        if (pt.lon > east) east = pt.lon;
+      }
+    }
+
+    if (!Number.isFinite(south) || south >= north || west >= east) {
+      return [
+        district.lon - 0.08,
+        district.lat - 0.08,
+        district.lon + 0.08,
+        district.lat + 0.08,
+      ];
+    }
+
+    // Add ~2.5 km buffer so main rivers touching district edges propagate cleanly
+    const padLat = 0.022;
+    const padLon = 0.024;
+    // Clamp span for ultra-large Chaco districts so DEM resolution stays crisp on the urban area
+    const maxHalfLat = 0.24;
+    const maxHalfLon = 0.26;
+    return [
+      Math.max(district.lon - maxHalfLon, west - padLon),
+      Math.max(district.lat - maxHalfLat, south - padLat),
+      Math.min(district.lon + maxHalfLon, east + padLon),
+      Math.min(district.lat + maxHalfLat, north + padLat),
+    ];
+  }, [districtFeature, fallbackBoundary, district.lat, district.lon]);
+
+  const classifySimZone = useCallback(
+    (lat: number, lon: number): 0 | 1 | 2 => {
+      if (isInsideActiveDistrict(lat, lon)) return 1;
+      const [bw, bs, be, bn] = simBbox;
+      if (lon >= bw && lon <= be && lat >= bs && lat <= bn) return 2;
+      return 0;
+    },
+    [isInsideActiveDistrict, simBbox]
+  );
+
+  // Lazy DEM zone mask & hydrated grid (only built when flood/topo layer is actually used)
+  const shouldComputeTopoSim = isVisible && showFloodFlowLayer && showTopoFloodMask;
+
+  const simDemZoneMask = useMemo(() => {
+    if (!shouldComputeTopoSim) return null;
+    return buildDemZoneMask(simBbox, classifySimZone, 176);
+  }, [shouldComputeTopoSim, simBbox, classifySimZone]);
+
+  const simDemGrid = useMemo(() => {
+    if (!simDemZoneMask) return null;
+    void terrariumVersion;
+    return hydrateDemSpatialGrid(simDemZoneMask, 12);
+  }, [simDemZoneMask, terrariumVersion]);
+
+  const simDefenseBarrierArr = useMemo(() => {
+    if (!simDemGrid || !respectCoastalDefenses || districtDefenses.length === 0) {
+      return null;
+    }
+    return rasterizeCoastalDefensesToGrid(
+      simDemGrid,
+      districtDefenses,
+      district.riverBaselineM
+    );
+  }, [simDemGrid, respectCoastalDefenses, districtDefenses, district.riverBaselineM]);
+
+  const simBaseWaterLevelM = useMemo(
+    () =>
+      resolveBaseRiverLevelM(
+        district,
+        riverBaselineM,
+        liveHydro?.dmhEstimatedWaterMsnm
+      ),
+    [district, riverBaselineM, liveHydro?.dmhEstimatedWaterMsnm]
+  );
+
+  const simWaterwayInputs = useMemo<SimWaterwayInput[]>(() => {
+    if (!shouldComputeTopoSim) return [];
+    const isDry = tributaryStats.isDryReference;
+    return districtWaterways.map((ww) => {
+      const k = getWaterwayGroupKey(ww.category, ww.name);
+      const trib = tributaryStats.byKey.get(k);
+      // Scale segment discharge proportionally to length share inside grouped tributary
+      const q =
+        ww.category === 'rio'
+          ? 0
+          : isDry && rainScenario === 'live'
+            ? 0
+            : trib
+              ? trib.dischargeM3s * Math.min(1, ww.lengthKm / Math.max(0.2, trib.totalLengthKm))
+              : 0;
+      return {
+        id: ww.id,
+        name: ww.name,
+        category: ww.category,
+        vertices: ww.vertices,
+        dischargeM3s: q,
+      };
+    });
+  }, [shouldComputeTopoSim, districtWaterways, tributaryStats, rainScenario]);
+
+  const simRiverSeeds = useMemo(
+    () => extractRiverSeedCoords(district, simWaterwayInputs, 120),
+    [district, simWaterwayInputs]
+  );
+
+  // Cached base river BFS (does NOT re-run when scrubbing simProgressPct)
+  const simBaseBfsCache = useMemo(() => {
+    if (!simDemGrid || simDemGrid.validDemZoneCells === 0) return null;
+    return runHydraulicFloodBfs(
+      simDemGrid,
+      simBaseWaterLevelM,
+      district.riverBaselineM + 1.0,
+      simRiverSeeds,
+      {
+        targetLevelAt: buildRiverSlopeTargetFn(district, simBaseWaterLevelM, true),
+        defenseBarrierArr: simDefenseBarrierArr,
+        computeHand: false,
+      }
+    );
+  }, [simDemGrid, simBaseWaterLevelM, district, simRiverSeeds, simDefenseBarrierArr]);
+
+  // Combined river rise + terrain-clipped arroyo contributions simulation
+  const riverAdvanceSim = useMemo<RiverAdvanceSimulationResult | null>(() => {
+    if (!shouldComputeTopoSim || !simDemGrid) return null;
+    return runRiverAdvanceSimulation({
+      grid: simDemGrid,
+      district,
+      baseWaterLevelM: simBaseWaterLevelM,
+      totalRiverRiseM: tributaryStats.riverRiseM,
+      progressPct: simProgressPct,
+      waterways: simWaterwayInputs,
+      riverSeedCoords: simRiverSeeds,
+      includeTributaries: includeTributaryOverflow,
+      includeDefenses: respectCoastalDefenses,
+      baseBfsCache: simBaseBfsCache,
+      defenseBarrierCache: simDefenseBarrierArr,
+    });
+  }, [
+    shouldComputeTopoSim,
+    simDemGrid,
+    district,
+    simBaseWaterLevelM,
+    tributaryStats.riverRiseM,
+    simProgressPct,
+    simWaterwayInputs,
+    simRiverSeeds,
+    includeTributaryOverflow,
+    respectCoastalDefenses,
+    simBaseBfsCache,
+    simDefenseBarrierArr,
+  ]);
+
   // Recreate Leaflet map cleanly whenever tab becomes visible or layout mode toggles
   useEffect(() => {
     if (!isVisible) {
@@ -1326,8 +1576,12 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
         fadeAnimation: false,
       });
 
+      const topoFloodPane = map.createPane('topoFloodPane');
+      topoFloodPane.style.zIndex = '340';
+      topoFloodPane.style.pointerEvents = 'none';
+
       const floodPane = map.createPane('floodPane');
-      floodPane.style.zIndex = '350';
+      floodPane.style.zIndex = '355';
       floodPane.style.pointerEvents = 'none';
 
       const flowPane = map.createPane('flowPane');
@@ -1335,6 +1589,21 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
       flowPane.style.pointerEvents = 'none';
 
       const boundaryGroup = L.layerGroup().addTo(map);
+      const riverAdvanceLayer = new RiverAdvanceOverlayLayer(
+        {
+          enabled: false,
+          simResult: null,
+          showIsolatedDepressions: false,
+          opacity: 0.88,
+        },
+        {
+          pane: 'topoFloodPane',
+          maxNativeZoom: 12,
+          maxZoom: 19,
+          updateWhenIdle: false,
+          keepBuffer: 2,
+        }
+      ).addTo(map);
       const floodGroup = L.layerGroup().addTo(map);
       const waterwayGroup = L.layerGroup().addTo(map);
       const flowGroup = L.layerGroup().addTo(map);
@@ -1342,6 +1611,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
 
       mapRef.current = map;
       boundaryLayerRef.current = boundaryGroup;
+      riverAdvanceLayerRef.current = riverAdvanceLayer;
       floodLayerRef.current = floodGroup;
       waterwayLayerRef.current = waterwayGroup;
       flowLayerRef.current = flowGroup;
@@ -1398,6 +1668,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
       mapRef.current = null;
       baseTileRef.current = null;
       boundaryLayerRef.current = null;
+      riverAdvanceLayerRef.current = null;
       floodLayerRef.current = null;
       flowLayerRef.current = null;
       waterwayLayerRef.current = null;
@@ -1622,7 +1893,32 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
     mapVersion,
   ]);
 
+  // Sync pixel-accurate topographic river advance & arroyo overflow GridLayer (zero flicker)
+  useEffect(() => {
+    const layer = riverAdvanceLayerRef.current;
+    if (!layer) return;
+    layer.updateConfig({
+      enabled:
+        showFloodFlowLayer &&
+        showInundationLayer &&
+        showTopoFloodMask &&
+        Boolean(riverAdvanceSim?.realDemReady),
+      simResult: riverAdvanceSim,
+      showIsolatedDepressions,
+      opacity: basemap === 'esri' ? 0.9 : 0.78,
+    });
+  }, [
+    showFloodFlowLayer,
+    showInundationLayer,
+    showTopoFloodMask,
+    riverAdvanceSim,
+    showIsolatedDepressions,
+    basemap,
+    mapVersion,
+  ]);
+
   // Render Flood Crest, Stream Inundation Corridors & Animated Water-Flow Direction Layer
+  // Uses lightweight corridor fallback ONLY when real DEM tiles are not ready yet.
   useEffect(() => {
     const floodGroup = floodLayerRef.current;
     const flowGroup = flowLayerRef.current;
@@ -1633,8 +1929,12 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
 
     if (!showFloodFlowLayer) return;
 
+    const usingRealTopoMask = Boolean(
+      showTopoFloodMask && showInundationLayer && riverAdvanceSim?.realDemReady
+    );
+
     const rate = effectiveSimParams.activeRateMmH;
-    const rise = effectiveSimParams.riverRiseM;
+    const rise = effectiveSimParams.riverRiseM * (simProgressPct / 100);
     const flowSpeedClass =
       rate >= 75 || rise >= 3.2
         ? 'water-flow-extreme'
@@ -1653,7 +1953,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
         const groupKey = getWaterwayGroupKey(ww.category, ww.name);
         const trib = tributaryStats.byKey.get(groupKey);
 
-        if (showInundationLayer) {
+        if (showInundationLayer && !usingRealTopoMask) {
           if (ww.category === 'rio') {
             const outerW = Math.round(18 + rise * 12 + intensityNorm * 16);
             const innerW = Math.round(9 + rise * 6 + intensityNorm * 8);
@@ -1725,8 +2025,8 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
       }
     }
 
-    // Highlight low-lying crossings & confluences as backwater / inundation pools
-    if (showInundationLayer) {
+    // Highlight low-lying crossings & confluences as backwater / inundation pools (compact ring when topo DEM is active)
+    if (showInundationLayer && !usingRealTopoMask) {
       const poolThresholdM = 3.2 + rise * 0.75 + Math.min(2.5, rate * 0.025);
       const lowTargets = impactTargets
         .filter((t) => t.heightAboveRiverM <= poolThresholdM && t.category !== 'sector')
@@ -1753,7 +2053,10 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
   }, [
     showFloodFlowLayer,
     showInundationLayer,
+    showTopoFloodMask,
     showFlowAnimation,
+    riverAdvanceSim,
+    simProgressPct,
     orientedWaterways,
     impactTargets,
     filterMode,
@@ -1769,6 +2072,15 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
       null,
     [impactTargets, selectedCrossingId]
   );
+
+  const selectedImpactTopo = useMemo(() => {
+    if (!selectedImpact || !riverAdvanceSim?.realDemReady) return null;
+    return sampleRiverAdvanceAtLatLon(
+      riverAdvanceSim,
+      selectedImpact.lat,
+      selectedImpact.lon
+    );
+  }, [selectedImpact, riverAdvanceSim]);
 
   const selectedImpactContribution = useMemo(() => {
     if (!selectedImpact) return null;
@@ -2185,7 +2497,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
       <section className="apple-surface rounded-[22px] overflow-hidden min-w-0">
         <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa]/90 dark:bg-[#171922]/70 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#0071e3]/12 dark:bg-[#0a84ff]/20 text-[#0071e3] dark:text-[#409cff] shrink-0">
+            <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#33658A]/12 dark:bg-[#33658A]/20 text-[#33658A] dark:text-[#55DDE0] shrink-0">
               <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
             </span>
             <div className="min-w-0">
@@ -2194,7 +2506,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                   Simulador de lluvia y crecida
                 </h3>
                 {effectiveSimParams.isSimMode && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#0071e3]/12 dark:bg-[#0a84ff]/22 text-[#0071e3] dark:text-[#64b5ff]">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#F6AE2D]/20 dark:bg-[#F6AE2D]/22 text-[#8a5b00] dark:text-[#F6AE2D] border border-[#F6AE2D]/40">
                     Simulación activa
                   </span>
                 )}
@@ -2227,15 +2539,19 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
               onClick={() => {
                 setBasemap('esri');
                 setShowFloodFlowLayer(true);
+                setShowTopoFloodMask(true);
                 setShowInundationLayer(true);
+                setIncludeTributaryOverflow(true);
                 setShowFlowAnimation(true);
                 if (rainScenario === 'live' && effectiveSimParams.activeRateMmH < 10) {
                   setRainScenario('sim');
                   setSimIntensityMmH(45);
                   setSimDurationHours(6);
                 }
+                setSimProgressPct(0);
+                setIsPlayingAdvance(true);
               }}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#0071e3] hover:bg-[#0077ed] dark:bg-[#0a84ff] dark:hover:bg-[#1a8eff] text-white text-[11.5px] font-semibold shadow-[0_2px_8px_rgba(0,113,227,0.28)] active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-[#55dde0] hover:bg-[#55dde0] text-[#1a1a1a] text-[11.5px] font-semibold shadow-[0_2px_10px_rgba(85,221,224,0.34)] active:scale-95 transition-all cursor-pointer whitespace-nowrap"
             >
               <Waves className="w-3.5 h-3.5" aria-hidden="true" />
               Satélite + Crecida
@@ -2297,7 +2613,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300">
                 <span>
                   Caudal trib.:{' '}
-                  <strong className="text-[#0071e3] dark:text-[#409cff]">
+                  <strong className="text-[#33658A] dark:text-[#55DDE0]">
                     {tributaryStats.totalDischargeM3s.toFixed(1)} m³/s
                   </strong>
                 </span>
@@ -2329,10 +2645,10 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
               <div className="rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.035] p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                    <CloudRain className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#409cff]" aria-hidden="true" />
+                    <CloudRain className="w-3.5 h-3.5 text-[#33658A] dark:text-[#55DDE0]" aria-hidden="true" />
                     Intensidad lluvia
                   </span>
-                  <strong className="font-mono tabular-nums text-[#0071e3] dark:text-[#409cff]">
+                  <strong className="font-mono tabular-nums text-[#33658A] dark:text-[#55DDE0]">
                     {rainScenario === 'live'
                       ? `${effectiveSimParams.liveRateMmH} mm/h`
                       : `${rainScenario === 'sim' ? simIntensityMmH : rainScenario} mm/h`}
@@ -2429,7 +2745,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                   ? 'from-sky-500 via-amber-500 to-red-500'
                   : isAlert
                     ? 'from-cyan-500 via-sky-500 to-amber-500'
-                    : 'from-cyan-500 to-[#0071e3] dark:to-[#0a84ff]';
+                    : 'from-cyan-500 to-[#33658A] dark:to-[#55DDE0]';
 
                 return (
                   <div
@@ -2485,6 +2801,166 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                 );
               })()}
             </div>
+
+            {/* Topographic River Advance + Tributaries Timeline Strip (matches Mapa y Riesgo BFS) */}
+            <div className="rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-gradient-to-r from-sky-50/60 via-white/80 to-orange-50/50 dark:from-sky-950/25 dark:via-[#141720] dark:to-orange-950/20 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!showFloodFlowLayer) {
+                        setBasemap('esri');
+                        setShowFloodFlowLayer(true);
+                        setShowTopoFloodMask(true);
+                        setShowInundationLayer(true);
+                        setIncludeTributaryOverflow(true);
+                        setShowFlowAnimation(true);
+                      }
+                      if (rainScenario === 'live' && effectiveSimParams.activeRateMmH < 5) {
+                        setRainScenario('sim');
+                        setSimIntensityMmH(45);
+                        setSimDurationHours(6);
+                      }
+                      if (isPlayingAdvance) {
+                        setIsPlayingAdvance(false);
+                      } else {
+                        if (simProgressPct >= 100) setSimProgressPct(0);
+                        setIsPlayingAdvance(true);
+                      }
+                    }}
+                    aria-label={
+                      isPlayingAdvance
+                        ? 'Pausar simulación de avance del río'
+                        : 'Reproducir avance topográfico del río y arroyos'
+                    }
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#33658A] hover:bg-[#2F4858] dark:bg-[#33658A] text-white shadow-[0_2px_6px_rgba(51,101,138,0.28)] active:scale-95 transition-all cursor-pointer shrink-0"
+                  >
+                    {isPlayingAdvance ? (
+                      <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 ml-0.5" aria-hidden="true" />
+                    )}
+                  </button>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
+                      <span>Mancha topográfica del río y arroyos</span>
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-sky-500/12 text-sky-800 dark:text-sky-300">
+                        BFS · DEM
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      Cota base {simBaseWaterLevelM.toFixed(2)} m →{' '}
+                      <strong className="text-[#ffd230]">
+                        {(
+                          simBaseWaterLevelM +
+                          effectiveSimParams.riverRiseM * (simProgressPct / 100)
+                        ).toFixed(2)}{' '}
+                        m
+                      </strong>{' '}
+                      (+
+                      {(
+                        effectiveSimParams.riverRiseM *
+                        (simProgressPct / 100)
+                      ).toFixed(2)}{' '}
+                      m · {simProgressPct}%)
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIncludeTributaryOverflow((v) => !v)}
+                    aria-pressed={includeTributaryOverflow}
+                    className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                      includeTributaryOverflow
+                        ? 'bg-[#55dde0] text-[#2F4858] border-[#55dde0] shadow-[0_1px_6px_rgba(85,221,224,0.35)]'
+                        : 'bg-[#55dde0] text-[#2F4858] border-black/[0.1] dark:border-white/[0.12] opacity-75'
+                    }`}
+                  >
+                    <Droplets className="w-3 h-3" aria-hidden="true" />
+                    Aportes arroyos
+                  </button>
+                  {districtDefenses.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setRespectCoastalDefenses((v) => !v)}
+                      aria-pressed={respectCoastalDefenses}
+                      title="Respetar costaneras y muros de defensa OSM igual que en Mapa y Riesgo"
+                      className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                        respectCoastalDefenses
+                          ? 'bg-[#2F4858] text-white border-[#2F4858]'
+                          : 'bg-white dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 border-black/[0.1] dark:border-white/[0.12]'
+                      }`}
+                    >
+                      <Shield className="w-3 h-3" aria-hidden="true" />
+                      Defensas ({districtDefenses.length})
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <span className="text-[10.5px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                  Base 0%
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={simProgressPct}
+                  onChange={(e) => {
+                    setIsPlayingAdvance(false);
+                    setSimProgressPct(Number(e.target.value));
+                    if (!showFloodFlowLayer) {
+                      setShowFloodFlowLayer(true);
+                      setShowTopoFloodMask(true);
+                      setShowInundationLayer(true);
+                    }
+                  }}
+                  aria-label="Porcentaje de avance de la crecida del río y aportes de arroyos"
+                  className="apple-range w-full"
+                />
+                <span className="text-[10.5px] font-mono tabular-nums border-[#fee685] text-[#fee685] font-semibold shrink-0">
+                  Pico 100%
+                </span>
+              </div>
+
+              {riverAdvanceSim?.realDemReady && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5 text-[11px] font-mono tabular-nums">
+                  <div className="rounded-xl bg-white/80 dark:bg-white/[0.05] border border-sky-200/70 dark:border-sky-800/50 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 font-sans">Río base</span>
+                    <strong className="text-sky-700 dark:text-sky-300">
+                      {(
+                        riverAdvanceSim.stats.baseChannelKm2 +
+                        riverAdvanceSim.stats.baseRiverFloodKm2
+                      ).toFixed(2)}{' '}
+                      km²
+                    </strong>
+                  </div>
+                  <div className="rounded-xl bg-white/80 dark:bg-white/[0.05] border border-[#ffb900] px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 font-sans">Avance río</span>
+                    <strong className="text-[#fee685]">
+                      +{riverAdvanceSim.stats.riverAdvanceDeltaKm2.toFixed(2)} km²
+                    </strong>
+                  </div>
+                  <div className="rounded-xl bg-white/80 dark:bg-white/[0.05] border border-cyan-200/70 dark:border-cyan-800/50 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 font-sans">Arroyos</span>
+                    <strong className="text-cyan-700 dark:text-cyan-300">
+                      +{riverAdvanceSim.stats.tributaryOnlyKm2.toFixed(2)} km²
+                    </strong>
+                  </div>
+                  <div className="rounded-xl bg-white/80 dark:bg-white/[0.05] border border-black/[0.08] dark:border-white/[0.1] px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 font-sans">Total agua</span>
+                    <strong className="text-slate-900 dark:text-slate-100">
+                      {riverAdvanceSim.stats.totalWaterKm2.toFixed(2)} km²
+                    </strong>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </section>
@@ -2509,7 +2985,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                 onClick={() => setFilterMode(btn.id)}
                 className={`px-3 py-1.5 lg:py-1 rounded-full font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   filterMode === btn.id
-                    ? 'bg-[#0071e3] dark:bg-[#0a84ff] text-white border-[#0071e3] dark:border-[#0a84ff]'
+                    ? 'bg-[#33658A] dark:bg-[#33658A] text-white border-[#33658A] dark:border-[#55DDE0]'
                     : 'bg-white dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 border-black/[0.09] dark:border-white/[0.11] hover:bg-black/[0.04] dark:hover:bg-white/[0.11]'
                 }`}
               >
@@ -2658,7 +3134,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                       onClick={() => setBasemap('osm')}
                       className={`px-3 h-9 rounded-full font-medium transition-all cursor-pointer whitespace-nowrap ${
                         basemap === 'osm'
-                          ? 'bg-[#0071e3] dark:bg-[#0a84ff] text-white shadow-xs'
+                          ? 'bg-[#33658A] dark:bg-[#33658A] text-white shadow-xs'
                           : 'text-[#515154] dark:text-[#d4d4d8] hover:text-[#1d1d1f] dark:hover:text-white'
                       }`}
                     >
@@ -2669,7 +3145,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                       onClick={() => setBasemap('esri')}
                       className={`px-3 h-9 rounded-full font-medium transition-all cursor-pointer whitespace-nowrap ${
                         basemap === 'esri'
-                          ? 'bg-[#0071e3] dark:bg-[#0a84ff] text-white shadow-xs'
+                          ? 'bg-[#33658A] dark:bg-[#33658A] text-white shadow-xs'
                           : 'text-[#515154] dark:text-[#d4d4d8] hover:text-[#1d1d1f] dark:hover:text-white'
                       }`}
                     >
@@ -2742,15 +3218,68 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setShowInundationLayer((v) => !v)}
+                    onClick={() => setShowTopoFloodMask((v) => !v)}
                     className="w-full flex items-center justify-between gap-2 py-0.5 cursor-pointer"
                   >
                     <span className="text-[11.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
-                      Crecida y anegamiento
+                      Mancha topográfica DEM
                     </span>
                     <span
                       className={`w-9 h-5 rounded-full p-0.5 transition-colors inline-flex items-center ${
-                        showInundationLayer ? 'bg-cyan-600 justify-end' : 'bg-black/15 dark:bg-white/20 justify-start'
+                        showTopoFloodMask ? 'bg-orange-500 justify-end' : 'bg-black/15 dark:bg-white/20 justify-start'
+                      }`}
+                    >
+                      <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIncludeTributaryOverflow((v) => !v)}
+                    className="w-full flex items-center justify-between gap-2 py-0.5 cursor-pointer"
+                  >
+                    <span className="text-[11.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                      Aportes de arroyos
+                    </span>
+                    <span
+                      className={`w-9 h-5 rounded-full p-0.5 transition-colors inline-flex items-center ${
+                        includeTributaryOverflow ? 'bg-cyan-600 justify-end' : 'bg-black/15 dark:bg-white/20 justify-start'
+                      }`}
+                    >
+                      <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+                    </span>
+                  </button>
+
+                  {districtDefenses.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setRespectCoastalDefenses((v) => !v)}
+                      className="w-full flex items-center justify-between gap-2 py-0.5 cursor-pointer"
+                    >
+                      <span className="text-[11.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                        Defensas costeras (OSM)
+                      </span>
+                      <span
+                        className={`w-9 h-5 rounded-full p-0.5 transition-colors inline-flex items-center ${
+                          respectCoastalDefenses ? 'bg-emerald-600 justify-end' : 'bg-black/15 dark:bg-white/20 justify-start'
+                        }`}
+                      >
+                        <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowIsolatedDepressions((v) => !v)}
+                    className="w-full flex items-center justify-between gap-2 py-0.5 cursor-pointer"
+                  >
+                    <span className="text-[11.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                      Depresiones aisladas
+                    </span>
+                    <span
+                      className={`w-9 h-5 rounded-full p-0.5 transition-colors inline-flex items-center ${
+                        showIsolatedDepressions ? 'bg-amber-500 justify-end' : 'bg-black/15 dark:bg-white/20 justify-start'
                       }`}
                     >
                       <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
@@ -2767,7 +3296,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                     </span>
                     <span
                       className={`w-9 h-5 rounded-full p-0.5 transition-colors inline-flex items-center ${
-                        showFlowAnimation ? 'bg-[#0071e3] justify-end' : 'bg-black/15 dark:bg-white/20 justify-start'
+                        showFlowAnimation ? 'bg-[#33658A] justify-end' : 'bg-black/15 dark:bg-white/20 justify-start'
                       }`}
                     >
                       <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
@@ -2783,7 +3312,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                       }}
                       className={`flex-1 h-7 rounded-full text-[11px] font-semibold cursor-pointer transition-all ${
                         basemap === 'esri'
-                          ? 'bg-[#0071e3] text-white'
+                          ? 'bg-[#33658A] text-white'
                           : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#1d1d1f] dark:text-[#f5f5f7]'
                       }`}
                     >
@@ -2794,7 +3323,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                       onClick={() => setBasemap('osm')}
                       className={`flex-1 h-7 rounded-full text-[11px] font-semibold cursor-pointer transition-all ${
                         basemap === 'osm'
-                          ? 'bg-[#0071e3] text-white'
+                          ? 'bg-[#33658A] text-white'
                           : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#1d1d1f] dark:text-[#f5f5f7]'
                       }`}
                     >
@@ -2807,37 +3336,60 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
               {showFloodFlowLayer && (
                 <div className="apple-map-control rounded-2xl px-3 py-2 text-[10.5px] space-y-1.5">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                      {effectiveSimParams.isSimMode
-                        ? `${effectiveSimParams.activeRateMmH} mm/h · +${effectiveSimParams.riverRiseM.toFixed(2)} m`
-                        : 'Crecida y escurrimiento'}
+                    <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] font-mono tabular-nums">
+                      {riverAdvanceSim?.realDemReady
+                        ? `${simBaseWaterLevelM.toFixed(1)}→${riverAdvanceSim.simWaterLevelM.toFixed(1)} m (+${riverAdvanceSim.appliedRiverRiseM.toFixed(2)} m)`
+                        : demPrefetching
+                          ? 'Cargando DEM...'
+                          : effectiveSimParams.isSimMode
+                            ? `${effectiveSimParams.activeRateMmH} mm/h · +${effectiveSimParams.riverRiseM.toFixed(2)} m`
+                            : 'Crecida y escurrimiento'}
                     </span>
                     <button
                       type="button"
                       onClick={() => setShowLayerPopover((v) => !v)}
-                      className="text-[10.5px] font-semibold text-[#0071e3] dark:text-[#409cff] hover:underline cursor-pointer"
+                      className="text-[10.5px] font-semibold text-[#33658A] dark:text-[#55DDE0] hover:underline cursor-pointer shrink-0"
                     >
                       Capas
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[#515154] dark:text-[#d4d4d8]">
                     <span className="inline-flex items-center gap-1">
-                      <span className="w-2.5 h-2 rounded-full bg-[#0284c7]/80" />
-                      Río
+                      <span className="w-2.5 h-2 rounded-full bg-[#2F4858]" />
+                      Cauce
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <span className="w-2.5 h-2 rounded-full bg-[#22d3ee]" />
-                      Anegamiento
+                      <span className="w-2.5 h-2 rounded-full bg-[#33658A]" />
+                      Río base
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <span className="w-3 border-t-2 border-dashed border-[#a5f3fc]" />
+                      <span className="w-2.5 h-2 rounded-full bg-[#F26419]" />
+                      Avance
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2.5 h-2 rounded-full bg-[#55DDE0]" />
+                      Arroyos
+                    </span>
+                    {showIsolatedDepressions && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2.5 h-2 rounded-full bg-[#F6AE2D]" />
+                        Aislada
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-3 border-t-2 border-dashed border-[#55DDE0]" />
                       Flujo
                     </span>
-                    <span className="inline-flex items-center gap-1">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#ef4444]/80" />
-                      Remanso
-                    </span>
                   </div>
+                  {riverAdvanceSim?.realDemReady && (
+                    <div className="text-[10px] font-mono tabular-nums text-[#6e6e73] dark:text-[#a1a1aa] flex items-center justify-between gap-2 pt-0.5 border-t border-black/[0.05] dark:border-white/[0.08]">
+                      <span>Total: {riverAdvanceSim.stats.totalWaterKm2.toFixed(2)} km²</span>
+                      <span>
+                        +{riverAdvanceSim.stats.riverAdvanceDeltaKm2.toFixed(2)} río · +
+                        {riverAdvanceSim.stats.tributaryOnlyKm2.toFixed(2)} arroyos
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2877,7 +3429,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                 >
                   <div className="flex items-start justify-between gap-2 pb-2 mb-2 border-b border-black/[0.06] dark:border-white/[0.08]">
                     <div className="min-w-0">
-                      <div className="text-[10.5px] font-semibold text-[#0071e3] dark:text-[#2997ff]">
+                      <div className="text-[10.5px] font-semibold text-[#33658A] dark:text-[#55DDE0]">
                         {selectedImpact.kindLabel}
                       </div>
                       <div className="font-semibold text-[13px] tracking-[-0.01em] text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
@@ -2912,10 +3464,41 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[#6e6e73] dark:text-[#a1a1aa]">Afectación</span>
-                      <strong className="font-mono tabular-nums text-[#0071e3] dark:text-[#409cff]">
+                      <strong className="font-mono tabular-nums text-[#33658A] dark:text-[#55DDE0]">
                         {selectedImpact.impactLabel}
                       </strong>
                     </div>
+                    {selectedImpactTopo && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#6e6e73] dark:text-[#a1a1aa]">Estado DEM</span>
+                        <strong
+                          className={`font-mono tabular-nums text-[11px] ${
+                            selectedImpactTopo.status === 'avance-crecida'
+                              ? 'text-orange-600 dark:text-orange-400'
+                              : selectedImpactTopo.status === 'aporte-arroyo'
+                                ? 'text-cyan-700 dark:text-cyan-300'
+                                : selectedImpactTopo.status === 'cauce-normal' ||
+                                    selectedImpactTopo.status === 'rio-base'
+                                  ? 'text-sky-700 dark:text-sky-300'
+                                  : selectedImpactTopo.status === 'depresion-aislada'
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {selectedImpactTopo.status === 'avance-crecida'
+                            ? `Avance crecida (~${selectedImpactTopo.depthM.toFixed(1)} m)`
+                            : selectedImpactTopo.status === 'aporte-arroyo'
+                              ? `Aporte arroyo (~${selectedImpactTopo.depthM.toFixed(1)} m)`
+                              : selectedImpactTopo.status === 'cauce-normal'
+                                ? 'Cauce normal'
+                                : selectedImpactTopo.status === 'rio-base'
+                                  ? `Río base (~${selectedImpactTopo.depthM.toFixed(1)} m)`
+                                  : selectedImpactTopo.status === 'depresion-aislada'
+                                    ? 'Depresión aislada'
+                                    : 'Seco (sobre cota)'}
+                        </strong>
+                      </div>
+                    )}
 
                     {selectedImpactContribution ? (
                       <div className="mt-2 pt-2 border-t border-black/[0.06] dark:border-white/[0.08] space-y-1">
@@ -2948,7 +3531,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowMethodModal(true)}
-                      className="inline-flex items-center justify-center gap-1.5 h-8 px-3.5 rounded-full bg-[#0071e3]/10 hover:bg-[#0071e3]/18 dark:bg-[#0a84ff]/18 dark:hover:bg-[#0a84ff]/28 text-[11px] font-semibold text-[#0071e3] dark:text-[#409cff] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap shrink-0"
+                      className="inline-flex items-center justify-center gap-1.5 h-8 px-3.5 rounded-full bg-[#33658A]/10 hover:bg-[#33658A]/18 dark:bg-[#33658A]/18 dark:hover:bg-[#33658A]/28 text-[11px] font-semibold text-[#33658A] dark:text-[#55DDE0] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       Minutos
@@ -3115,7 +3698,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                   </div>
                   <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] shrink-0">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#0071e3]/12 dark:bg-[#0a84ff]/20 text-[#0071e3] dark:text-[#409cff] shrink-0">
+                      <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#33658A]/12 dark:bg-[#33658A]/20 text-[#33658A] dark:text-[#55DDE0] shrink-0">
                         <Info className="w-4 h-4" aria-hidden="true" />
                       </span>
                       <div className="min-w-0">
@@ -3553,7 +4136,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
               className={`inline-flex items-center justify-center w-8 h-8 rounded-xl shrink-0 transition-colors ${
                 analysisTab === 'aportes'
                   ? 'bg-cyan-500/12 dark:bg-cyan-400/18 text-cyan-700 dark:text-cyan-300'
-                  : 'bg-[#0071e3]/12 dark:bg-[#0a84ff]/20 text-[#0071e3] dark:text-[#64b5ff]'
+                  : 'bg-[#33658A]/12 dark:bg-[#33658A]/20 text-[#33658A] dark:text-[#55DDE0]'
               }`}
             >
               {analysisTab === 'aportes' ? (
@@ -3587,7 +4170,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                   className={`inline-flex items-center justify-center w-5 h-5 rounded-full active:scale-95 transition-all cursor-pointer shrink-0 ${
                     analysisTab === 'aportes'
                       ? 'bg-cyan-500/12 hover:bg-cyan-500/22 dark:bg-cyan-400/18 dark:hover:bg-cyan-400/28 text-cyan-700 dark:text-cyan-300'
-                      : 'bg-[#0071e3]/12 hover:bg-[#0071e3]/22 dark:bg-[#0a84ff]/20 dark:hover:bg-[#0a84ff]/30 text-[#0071e3] dark:text-[#64b5ff]'
+                      : 'bg-[#33658A]/12 hover:bg-[#33658A]/22 dark:bg-[#33658A]/20 dark:hover:bg-[#33658A]/30 text-[#33658A] dark:text-[#55DDE0]'
                   }`}
                 >
                   <Info className="w-3 h-3" aria-hidden="true" />
@@ -3640,7 +4223,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
               }}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 analysisTab === 'minutos'
-                  ? 'bg-white dark:bg-[#2c2f3a] text-[#0071e3] dark:text-[#64b5ff] shadow-[0_1px_3px_rgba(0,0,0,0.14)]'
+                  ? 'bg-white dark:bg-[#2c2f3a] text-[#33658A] dark:text-[#55DDE0] shadow-[0_1px_3px_rgba(0,0,0,0.14)]'
                   : 'text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white'
               }`}
             >
@@ -3649,35 +4232,8 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
             </button>
           </div>
 
-          {/* Right: compact scenario pills + collapse chevron */}
-          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-black/[0.055] dark:bg-white/[0.08] text-[11px]">
-              {(
-                [
-                  {id: 'live', label: 'Actual'},
-                  {id: 20, label: '20'},
-                  {id: 45, label: '45'},
-                  {id: 75, label: '75 mm/h'},
-                  ...(rainScenario === 'sim' ? [{id: 'sim' as const, label: `${simIntensityMmH} mm/h`}] : []),
-                ] as const
-              ).map((sc) => (
-                <button
-                  key={String(sc.id)}
-                  type="button"
-                  onClick={() => {
-                    setRainScenario(sc.id);
-                    if (typeof sc.id === 'number') setSimIntensityMmH(sc.id);
-                  }}
-                  className={`px-2.5 py-1 rounded-full font-medium transition-all cursor-pointer whitespace-nowrap ${
-                    rainScenario === sc.id
-                      ? 'bg-white dark:bg-[#2c2f3a] text-[#1d1d1f] dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.12)]'
-                      : 'text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-white'
-                  }`}
-                >
-                  {sc.label}
-                </button>
-              ))}
-            </div>
+          {/* Right: collapse chevron */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setContributionExpanded((v) => !v)}
@@ -3834,7 +4390,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowAllContributions((v) => !v)}
-                    className="w-full py-2 text-xs font-semibold text-[#0071e3] dark:text-[#409cff] hover:bg-black/[0.03] dark:hover:bg-white/[0.05] rounded-xl cursor-pointer transition-colors"
+                    className="w-full py-2 text-xs font-semibold text-[#33658A] dark:text-[#55DDE0] hover:bg-black/[0.03] dark:hover:bg-white/[0.05] rounded-xl cursor-pointer transition-colors"
                   >
                     {showAllContributions
                       ? 'Mostrar solo los 8 mayores'
@@ -3923,8 +4479,8 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                       {wwLoading ? '...' : shortTermCount}
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-[#0071e3]/20 dark:border-[#0a84ff]/25 bg-[#0071e3]/[0.06] dark:bg-[#0a84ff]/[0.12] p-2.5 sm:p-3 min-w-0">
-                    <div className="flex items-center justify-between gap-1 text-[10.5px] sm:text-[11px] text-[#0071e3] dark:text-[#64b5ff]">
+                  <div className="rounded-2xl border border-[#33658A]/20 dark:border-[#55DDE0]/25 bg-[#33658A]/[0.06] dark:bg-[#33658A]/[0.12] p-2.5 sm:p-3 min-w-0">
+                    <div className="flex items-center justify-between gap-1 text-[10.5px] sm:text-[11px] text-[#33658A] dark:text-[#55DDE0]">
                       <span className="truncate">Próximo impacto</span>
                       <button
                         type="button"
@@ -3936,7 +4492,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                         <Info className="w-3 h-3" aria-hidden="true" />
                       </button>
                     </div>
-                    <div className="text-sm sm:text-lg font-mono tabular-nums font-bold text-[#0071e3] dark:text-[#64b5ff] mt-0.5 truncate">
+                    <div className="text-sm sm:text-lg font-mono tabular-nums font-bold text-[#33658A] dark:text-[#55DDE0] mt-0.5 truncate">
                       {wwLoading
                         ? '...'
                         : fastest
@@ -3982,7 +4538,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                             pt.precipMmH >= 10
                               ? 'bg-red-500'
                               : pt.precipMmH >= 2
-                                ? 'bg-[#0071e3] dark:bg-[#0a84ff]'
+                                ? 'bg-[#33658A] dark:bg-[#33658A]'
                                 : pt.precipMmH > 0
                                   ? 'bg-sky-400'
                                   : 'bg-black/[0.08] dark:bg-white/[0.12]'
@@ -4049,7 +4605,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                           }}
                           className={`cursor-pointer transition-colors ${
                             selectedCrossingId === row.id
-                              ? 'bg-[#0071e3]/[0.08] dark:bg-[#0a84ff]/[0.16]'
+                              ? 'bg-[#33658A]/[0.08] dark:bg-[#33658A]/[0.16]'
                               : 'bg-white dark:bg-[#13151c] hover:bg-black/[0.025] dark:hover:bg-white/[0.05]'
                           }`}
                         >
@@ -4097,7 +4653,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowAllImpactRows((v) => !v)}
-                    className="w-full py-2 text-xs font-semibold text-[#0071e3] dark:text-[#409cff] hover:bg-black/[0.03] dark:hover:bg-white/[0.05] rounded-xl cursor-pointer transition-colors"
+                    className="w-full py-2 text-xs font-semibold text-[#33658A] dark:text-[#55DDE0] hover:bg-black/[0.03] dark:hover:bg-white/[0.05] rounded-xl cursor-pointer transition-colors"
                   >
                     {showAllImpactRows
                       ? 'Mostrar solo los 10 más urgentes'
@@ -4114,7 +4670,7 @@ export const RainfallCrossingsPanel: React.FC<RainfallCrossingsPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setShowMethodModal(true)}
-                className="inline-flex items-center gap-1 font-semibold text-[#0071e3] dark:text-[#64b5ff] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 font-semibold text-[#33658A] dark:text-[#55DDE0] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
               >
                 <Info className="w-3 h-3" aria-hidden="true" />
                 Ver metodología

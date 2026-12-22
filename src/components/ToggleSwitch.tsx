@@ -3,7 +3,7 @@ import React from 'react';
 export type ToggleAccent = 'sky' | 'orange' | 'fuchsia' | 'emerald' | 'amber';
 
 const ACCENT_TRACK: Record<ToggleAccent, string> = {
-  sky: 'bg-[#0071e3] dark:bg-[#0a84ff]',
+  sky: 'bg-[#33658A] dark:bg-[#33658A]',
   orange: 'bg-[#ff9500] dark:bg-[#ff9f0a]',
   fuchsia: 'bg-[#af52de] dark:bg-[#bf5af2]',
   emerald: 'bg-[#34c759] dark:bg-[#30d158]',
@@ -11,7 +11,7 @@ const ACCENT_TRACK: Record<ToggleAccent, string> = {
 };
 
 const ACCENT_RING: Record<ToggleAccent, string> = {
-  sky: 'focus-visible:ring-[#0071e3]/45',
+  sky: 'focus-visible:ring-[#33658A]/45',
   orange: 'focus-visible:ring-[#ff9500]/45',
   fuchsia: 'focus-visible:ring-[#af52de]/45',
   emerald: 'focus-visible:ring-[#34c759]/45',

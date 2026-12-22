@@ -238,8 +238,8 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
           if (!disabled) setOpen((prev) => !prev);
         }}
         onKeyDown={handleKeyNavigation}
-        className={`group inline-flex items-center justify-between gap-2 text-left cursor-pointer transition-all disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3]/50 dark:focus-visible:ring-[#2997ff]/50 ${
-          open ? 'ring-2 ring-[#0071e3]/35 dark:ring-[#2997ff]/35 border-[#0071e3] dark:border-[#2997ff]' : ''
+        className={`group inline-flex items-center justify-between gap-2 text-left cursor-pointer transition-all disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#33658A]/50 dark:focus-visible:ring-[#55DDE0]/50 ${
+          open ? 'ring-2 ring-[#33658A]/35 dark:ring-[#55DDE0]/35 border-[#33658A] dark:border-[#55DDE0]' : ''
         } ${className}`}
       >
         <span className="flex items-center gap-2 min-w-0 flex-1">
@@ -249,7 +249,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         <ChevronsUpDown
           className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
             open
-              ? 'text-[#0071e3] dark:text-[#2997ff]'
+              ? 'text-[#33658A] dark:text-[#55DDE0]'
               : 'text-[#6e6e73] dark:text-[#a1a1aa] group-hover:text-[#1d1d1f] dark:group-hover:text-white'
           }`}
           aria-hidden="true"
@@ -286,7 +286,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                       onChange={(e) => setQuery(e.target.value)}
                       placeholder={searchPlaceholder}
                       aria-label={searchPlaceholder}
-                      className="w-full pl-8 pr-2.5 py-1.5 rounded-xl text-[12px] bg-black/[0.04] dark:bg-white/[0.07] border border-transparent focus:border-[#0071e3] dark:focus:border-[#2997ff] text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#8e8e93]"
+                      className="w-full pl-8 pr-2.5 py-1.5 rounded-xl text-[12px] bg-black/[0.04] dark:bg-white/[0.07] border border-transparent focus:border-[#33658A] dark:focus:border-[#55DDE0] text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#8e8e93]"
                     />
                   </div>
                 </div>
@@ -319,7 +319,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                         onClick={() => selectValue(opt.value)}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-[12.5px] transition-colors cursor-pointer ${
                           isSelected
-                            ? 'bg-[#0071e3]/10 dark:bg-[#0a84ff]/20 text-[#005bb5] dark:text-[#64b5ff] font-semibold'
+                            ? 'bg-[#33658A]/10 dark:bg-[#33658A]/20 text-[#2F4858] dark:text-[#55DDE0] font-semibold'
                             : isActive
                               ? 'bg-black/[0.05] dark:bg-white/[0.08] text-[#1d1d1f] dark:text-white'
                               : 'text-[#1d1d1f] dark:text-[#e5e5ea] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
@@ -335,7 +335,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                         </span>
                         {isSelected ? (
                           <Check
-                            className="w-3.5 h-3.5 shrink-0 text-[#0071e3] dark:text-[#64b5ff]"
+                            className="w-3.5 h-3.5 shrink-0 text-[#33658A] dark:text-[#55DDE0]"
                             aria-hidden="true"
                           />
                         ) : null}
