@@ -7,9 +7,10 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   const repoName = process.env.GITHUB_REPOSITORY?.split('/')[1];
-  const base =
+  const rawBase =
     process.env.VITE_BASE_PATH ||
     (process.env.GITHUB_ACTIONS && repoName ? `/${repoName}/` : '/');
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 
   return {
     base,
@@ -18,10 +19,10 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        useCredentials: true,
+        useCredentials: !process.env.GITHUB_ACTIONS,
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
-          id: '/',
+          id: base,
           name: 'Monitor Hídrico Paraguay',
           short_name: 'Hídrico PY',
           description:
@@ -30,23 +31,23 @@ export default defineConfig(() => {
           theme_color: '#1B4D75',
           background_color: '#f5f5f7',
           display: 'standalone',
-          start_url: '/',
-          scope: '/',
+          start_url: base,
+          scope: base,
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: `${base}pwa-192x192.png`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: `${base}pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: `${base}pwa-maskable-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
