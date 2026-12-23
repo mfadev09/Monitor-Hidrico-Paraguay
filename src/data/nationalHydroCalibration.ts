@@ -57,6 +57,10 @@ export const RIVER_SLOPE_ANCHORS: RiverSlopeAnchor[] = [
 
 const WETLAND_CHACO_IDS = new Set([
   'pilar',
+  'alberdi',
+  'cerrito',
+  'humaita',
+  'paso-de-patria',
   'fuerte-olimpo',
   'mariscal-estigarribia',
   'villa-hayes',
@@ -263,6 +267,23 @@ const DISTRICT_CHANNEL_SEEDS: Record<string, Array<{lat: number; lon: number}>> 
     {lat: -26.841, lon: -58.299},
     {lat: -26.885, lon: -58.321},
   ],
+  alberdi: [
+    {lat: -26.188, lon: -58.154},
+    {lat: -26.168, lon: -58.171},
+    {lat: -26.202, lon: -58.135},
+  ],
+  cerrito: [
+    {lat: -27.342, lon: -57.640},
+    {lat: -27.365, lon: -57.600},
+  ],
+  humaita: [
+    {lat: -27.053, lon: -58.554},
+    {lat: -27.075, lon: -58.508},
+  ],
+  'paso-de-patria': [
+    {lat: -27.265, lon: -58.575},
+    {lat: -27.285, lon: -58.525},
+  ],
   'fuerte-olimpo': [
     {lat: -21.038, lon: -57.868},
     {lat: -21.062, lon: -57.863},
@@ -366,7 +387,7 @@ export const COASTAL_DEFENSES: CoastalDefenseAxis[] = [
   {
     id: 'defensa-alberdi',
     name: 'Defensa Costera Alberdi',
-    districtIds: ['pilar'],
+    districtIds: ['alberdi', 'pilar'],
     approxCrestAboveDatumM: 9.5,
     barrierWidthM: 65,
     approximate: false,
